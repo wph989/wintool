@@ -168,11 +168,11 @@ export class TaskEngine {
     const plan: Plan = { id: '', name: target.name, targetType, targetId, type: 'daily', time: '00:00:00', enabled: true, step: {} };
     return this.snapshot(this.cfg, plan, this.clock.wall(), mode === 'drill', undefined);
   }
-  runNow(planId: string, test = false): Promise<string> {
-    try { this.ensureReady(); } catch (error) { return Promise.reject(error); }
+  async runNow(planId: string, test = false): Promise<string> {
+    this.ensureReady();
     const plan = this.cfg.plans.find(item => item.id === planId);
-    if (!plan) return Promise.reject(new Error('请先保存并选择计划'));
-    if (isExpired(plan, this.clock.wall())) return Promise.reject(new Error('当天一次任务已过期，请新建任务重新安排。'));
+    if (!plan) throw new Error('请先保存并选择计划');
+    if (isExpired(plan, this.clock.wall())) throw new Error('当天一次任务已过期，请新建任务重新安排。');
     // 在第一次 await 前固定配置，排队和持久化期间的编辑不能改变本次运行。
     return this.manual(this.snapshot(this.cfg, plan, this.clock.wall(), test || plan.testMode !== false));
   }

@@ -30,8 +30,8 @@ function Receive-Result($message) {
                         # 删除成功后对象已不存在，连同其草稿一起清理。
                         $deletedPage=@{plan=0;command=1;flow=2}[$request.edit.kind]
                         if ($null -ne $deletedPage) {
-                            $script:drafts.Remove([string]$deletedPage + '/' + $request.edit.id)
-                            $script:drafts.Remove([string]$deletedPage + '/new/' + $request.edit.id)
+                            $script:drafts.Remove((Draft-Key $deletedPage $request.edit.id ''))
+                            $script:drafts.Remove((Draft-Key $deletedPage '' $request.edit.id))
                         }
                         # 只有删除正在编辑的对象才需要等待重载；删除列表中的其他任务不能影响当前草稿。
                         if ($request.isCurrent) {

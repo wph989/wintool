@@ -134,10 +134,7 @@ if ($script:c.PlanMenuRun) {
     $script:c.PlanMenuToggle.Add_Click({ $plan=Get-SelectedPlan; if ($plan) { Toggle-PlanEnabled $plan } })
     $script:c.PlanMenuResult.Add_Click({
         $plan=Get-SelectedPlan; if (-not $plan) { return }
-        $run=$script:state.runs | Where-Object planId -eq $plan.id | Select-Object -First 1
-        if (-not $run) { Feedback '这个任务还没有运行记录。'; return }
-        $script:c.WorkspaceTabs.SelectedIndex=3
-        $script:c.RunsGrid.SelectedItem=$run; $script:c.RunsGrid.ScrollIntoView($run); Show-Run
+        if (-not (Show-PlanResult $plan.id)) { Feedback '这个任务还没有运行记录。' }
     })
     $script:c.PlanMenuCopy.Add_Click({
         $plan=Get-SelectedPlan; if (-not $plan) { return }
@@ -217,13 +214,7 @@ $script:c.CheckButton.Add_Click({ try { Clear-FieldError; if ($script:page -eq 4
 $script:c.TestButton.Add_Click({ Start-SelectedRun 'drill' })
 $script:c.RunButton.Add_Click({ Start-SelectedRun 'actual' })
 $script:c.ResultsButton.Add_Click({
-    $planId=$script:editId
-    $run=$script:state.runs | Where-Object planId -eq $planId | Select-Object -First 1
-    if (-not $run) { return }
-    # 复用正常换页以保存草稿，随后按计划 ID 定位，重命名或同名任务都不会选错记录。
-    $script:c.WorkspaceTabs.SelectedIndex=3
-    $script:c.RunsGrid.SelectedItem=$run
-    $script:c.RunsGrid.ScrollIntoView($run); Show-Run
+    if ($script:editId) { [void](Show-PlanResult $script:editId) }
 })
 $script:c.MoreButton.Add_Click({
     $script:c.MorePopup.IsOpen=-not $script:c.MorePopup.IsOpen

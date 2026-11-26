@@ -95,8 +95,7 @@ async function main(): Promise<void> {
         store.checkRevision(message.revision);
         const current = store.get<TasksConfig>('tasks') ?? createDefaultTasksConfig();
         if (!current.plans.some(plan => plan.id === message.planId)) throw new Error('任务不存在，请重新载入。');
-        const next = { ...current, plans: current.plans.map(plan => plan.id === message.planId ? { ...plan, enabled: message.enabled } : plan) };
-        store.saveModule('tasks', next, message.revision);
+        store.saveModule('tasks', editTasks(current, { kind: 'plan', id: message.planId, values: { enabled: message.enabled } }), message.revision);
         return message.enabled ? '任务已启用。' : '任务已停用。';
       }
       if (message.action === 'saveJson') {
