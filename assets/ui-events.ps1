@@ -1,0 +1,219 @@
+﻿function Register-UiEvents([bool]$TestMode=$false) {
+foreach ($id in @('TaskTimePicker','PlanStartTimePicker','FlowStartTimePicker')) {
+    $script:c[$id].Add_ValueChanged({
+        param($sender,$eventArgs)
+        if (-not $script:loading) { $sender.Tag=$true }
+        Dirty
+    })
+    $script:c[$id].Add_GotFocus({
+        param($sender,$eventArgs)
+        if ($script:loading) { return }
+        $prefix=$sender.Name -replace 'TimePicker$',''
+        # 跨 WPF 控件返回时 WinForms 不一定再次触发 Enter，使用每次获焦事件同步显露宿主。
+        $script:c[$prefix + 'TimeHost'].BringIntoView()
+        if (-not $sender.Tag) {
+            Select-CurrentMoment $prefix ($prefix -eq 'Task' -and $script:c.ScheduleType.SelectedIndex -eq 1)
+            Update-PlanSummary
+        }
+    })
+}
+$script:window.Add_LayoutUpdated({
+    Update-TimeClip $script:c.TaskTimeHost $script:c.PlanScroll
+    Update-TimeClip $script:c.PlanStartTimeHost $script:c.PlanScroll
+    Update-TimeClip $script:c.FlowStartTimeHost $script:c.FlowScroll
+})
+foreach ($id in @('PlanName','RelativeValue','InlineScript','InlineCwd','InlineCodes','PlanRetries','PlanRetrySeconds','PlanTimeout','CommandName','CommandScript','CommandCwd','CommandCodes','FlowName','JsonEditor')) {
+    $script:c[$id].Add_TextChanged({
+        param($sender,$eventArgs)
+        if (-not $script:loading -and $sender.Name -eq 'InlineScript') {
+            # 改掉预设脚本后不再沿用「关机/重启」名称，避免摘要与命令内容不符。
+            if ($script:presetNames -contains $script:inlineName -and -not (Get-PresetEntry $sender.Text)) { $script:inlineName='' }
+        }
+        Dirty
+    })
+}
+foreach ($id in @('StepDelay','StepRetries','StepRetrySeconds','StepTimeout')) { $script:c[$id].Add_TextChanged({ if (-not $script:loading) { $script:stepDirty = $true; Dirty } }) }
+foreach ($id in @('StepCommand','StepFailure')) { $script:c[$id].Add_SelectionChanged({ if (-not $script:loading) { $script:stepDirty = $true; Dirty } }) }
+foreach ($id in @('TargetPicker','MissedPolicy','PlanFailure','CommandShell','InlineShell','RelativeUnit')) { $script:c[$id].Add_SelectionChanged({ Dirty }) }
+foreach ($id in @('PlanEnabled','PlanTestMode','CommandSkipTest','InlineSkipTest','Week0','Week1','Week2','Week3','Week4','Week5','Week6')) { $script:c[$id].Add_Click({ Dirty }) }
+$script:c.TaskDate.Add_SelectedDateChanged({ if (-not $script:loading) { $script:c.TaskDate.Tag=$true }; Dirty })
+$script:c.TaskDate.Add_CalendarOpened({ if (-not $script:loading) { Select-CurrentMoment 'Task' $true; Update-PlanSummary } })
+# 日期只能从日历选择：禁用模板文本框的键盘输入，点击时直接展开日历。
+[void]$script:c.TaskDate.ApplyTemplate()
+$dateText=$script:c.TaskDate.Template.FindName('PART_TextBox',$script:c.TaskDate); $dateText.IsReadOnly=$true
+$dateText.Add_PreviewMouseLeftButtonDown({ param($sender,$eventArgs); $script:c.TaskDate.IsDropDownOpen=$true; $eventArgs.Handled=$true })
+foreach ($id in @('PlanStartEnabled','FlowStartEnabled')) {
+    $script:c[$id].Add_Click({
+        param($sender,$eventArgs)
+        if ($sender.IsChecked) { Select-CurrentMoment ($sender.Name -replace 'Enabled$','') }
+        Dirty
+    })
+}
+$script:c.ScheduleType.Add_SelectionChanged({
+    if (-not $script:loading -and $script:c.ScheduleType.SelectedIndex -ne 2) { Select-CurrentMoment 'Task' ($script:c.ScheduleType.SelectedIndex -eq 1) }
+    Update-Schedule; Dirty
+})
+$script:c.TargetType.Add_SelectionChanged({ if (-not $script:loading) { Update-Targets; Dirty } })
+$script:c.DateToday.Add_Click({ $script:c.TaskDate.SelectedDate = [DateTime]::Today })
+$script:c.DateTomorrow.Add_Click({ $script:c.TaskDate.SelectedDate = [DateTime]::Today.AddDays(1) })
+$script:c.PlanSearch.Add_TextChanged({ if (-not $script:loading) { Refresh-Plans } })
+foreach ($id in @('After5','After10','After30','After60')) {
+    $script:c[$id].Add_Click({ param($sender,$eventArgs); $script:c.ScheduleType.SelectedIndex=2; $script:c.RelativeUnit.SelectedIndex=0; $script:c.RelativeValue.Text=[string]$sender.Tag; Dirty })
+}
+foreach ($id in @('QuickShutdown','QuickRestart','QuickCustom')) {
+    $script:c[$id].Add_Click({
+        param($sender,$eventArgs)
+        $script:c.TargetType.SelectedIndex=2
+        $script:inlineName=if ($sender.Name -eq 'QuickShutdown') { '关机' } elseif ($sender.Name -eq 'QuickRestart') { '重启' } else { '' }
+        $script:c.InlineShell.SelectedIndex=0; $script:c.InlineSkipTest.IsChecked=$sender.Name -ne 'QuickCustom'
+        $script:c.InlineScript.Text=if ($sender.Name -eq 'QuickShutdown') { 'shutdown /s /t 60' } elseif ($sender.Name -eq 'QuickRestart') { 'shutdown /r /t 60' } else { '' }
+        $script:c.InlineDetails.IsExpanded=$sender.Name -eq 'QuickCustom'
+        Dirty; if ($sender.Name -eq 'QuickCustom') { [void]$script:c.InlineScript.Focus() }
+    })
+}
+foreach ($id in @('QuickLibrary','QuickFlow')) {
+    $script:c[$id].Add_Click({
+        param($sender,$eventArgs)
+        # 已选中的入口不重建候选项，避免重复点击清掉用户刚选好的命令。
+        $index=if ($sender.Name -eq 'QuickFlow') { 1 } else { 0 }
+        if ($script:c.TargetType.SelectedIndex -ne $index) { $script:c.TargetType.SelectedIndex=$index }
+        [void]$script:c.TargetPicker.Focus()
+    })
+}
+$script:c.WorkspaceTabs.Add_SelectionChanged({ param($sender,$eventArgs)
+    if ($eventArgs.Source -ne $script:c.WorkspaceTabs -or $script:loading) { return }
+    $next = $script:c.WorkspaceTabs.SelectedIndex
+    if ($next -eq $script:page) { return }
+    if ($script:pending -or $script:ownSave) { $script:loading=$true; $script:c.WorkspaceTabs.SelectedIndex=$script:page; $script:loading=$false; return }
+    Store-Draft
+    $script:page = $next; Restore-Page
+})
+foreach ($pair in @(@('PlansGrid','plans'),@('CommandsGrid','commands'),@('FlowsGrid','flows'))) {
+    $script:c[$pair[0]].Add_SelectionChanged({ param($sender,$eventArgs)
+        if ($script:loading -or -not $sender.SelectedItem) { return }
+        if (-not (Confirm-Discard)) { $script:loading=$true; $sender.SelectedItem=$sender.Items | Where-Object id -eq $script:editId | Select-Object -First 1; $script:loading=$false; return }
+        Load-Editor $sender.SelectedItem
+    })
+}
+$script:c.StepsGrid.Add_SelectionChanged({
+    if ($script:loading) { return }
+    $selectedIndex = $script:c.StepsGrid.SelectedIndex
+    if ($selectedIndex -lt 0) { return }
+    if ($script:stepDirty) {
+        try { Apply-Step } catch { $script:loading=$true; $script:c.StepsGrid.SelectedIndex=$script:stepIndex; $script:loading=$false; Feedback $_.Exception.Message $true; return }
+    }
+    $script:loading=$true; $script:c.StepsGrid.SelectedIndex=$selectedIndex; $script:loading=$false
+    $script:stepIndex = $selectedIndex; Load-Step
+})
+$script:c.NewStepButton.Add_Click({
+    if ($script:stepDirty) { try { Apply-Step } catch { Feedback $_.Exception.Message $true; return } }
+    if (-not $script:cfg.commands.Count) { Feedback '先在命令库创建一条命令，当前流程草稿会保留。' $true; return }
+    $commandId=if ($script:c.StepCommand.SelectedValue) { [string]$script:c.StepCommand.SelectedValue } else { [string]$script:cfg.commands[0].id }
+    $script:steps=@($script:steps) + @([PSCustomObject]@{commandId=$commandId})
+    $script:stepIndex=$script:steps.Count - 1; Refresh-Steps
+    $script:loading=$true; $script:c.StepsGrid.SelectedIndex=$script:stepIndex; $script:loading=$false
+    Load-Step; Dirty
+})
+$script:c.RemoveStepButton.Add_Click({ if ($script:stepIndex -ge 0) { $remaining=@(); for ($index=0; $index -lt $script:steps.Count; $index++) { if ($index -ne $script:stepIndex) { $remaining += $script:steps[$index] } }; $script:steps=$remaining; $script:stepIndex=-1; Refresh-Steps; Load-Step; Dirty } })
+foreach ($id in @('StepUpButton','StepDownButton')) {
+    $script:c[$id].Add_Click({
+        param($sender,$eventArgs)
+        $index=$script:stepIndex; $next=$index + $(if ($sender.Name -eq 'StepUpButton') { -1 } else { 1 })
+        if ($index -lt 0 -or $next -lt 0 -or $next -ge $script:steps.Count) { return }
+        # 重排会重新载入步骤表单，须先应用草稿；校验失败时保留输入及原顺序。
+        if ($script:stepDirty) { try { Apply-Step } catch { Feedback $_.Exception.Message $true; return } }
+        $swap=$script:steps[$index]; $script:steps[$index]=$script:steps[$next]; $script:steps[$next]=$swap
+        $script:loading=$true; Refresh-Steps; $script:c.StepsGrid.SelectedIndex=$next; $script:loading=$false
+        $script:stepIndex=$next; Load-Step; Dirty
+    })
+}
+foreach ($id in @('NewPlanButton','NewCommandButton','NewFlowButton')) { $script:c[$id].Add_Click({ if (Confirm-Discard) { Load-Editor } }) }
+foreach ($id in @('ShutdownPresetButton','RestartPresetButton')) {
+    $script:c[$id].Add_Click({ param($sender,$eventArgs); if (-not (Confirm-Discard)) { return }; Load-Editor; $restart=$sender.Name -eq 'RestartPresetButton'; $script:c.CommandName.Text=$(if ($restart) { '重启（60 秒倒计时）' } else { '关机（60 秒倒计时）' }); $script:c.CommandScript.Text='shutdown ' + $(if ($restart) { '/r' } else { '/s' }) + ' /t 60'; $script:c.CommandSkipTest.IsChecked=$true; Dirty })
+}
+$script:c.RobocopyButton.Add_Click({ $script:c.CommandCodes.Text = '0, 1, 2, 3, 4, 5, 6, 7' })
+$script:c.SaveButton.Add_Click({ Save-Current })
+$script:c.ReloadButton.Add_Click({ if (Confirm-Discard) { $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''; Update-State @{ tasks=$script:state; configuration=$script:configuration }; Feedback '已重新载入。' } })
+$script:c.DeleteButton.Add_Click({
+    if (-not $script:editId -or [Windows.MessageBox]::Show($script:window,'删除当前对象？被引用的命令或流程须先解除引用。','删除','YesNo','Question') -ne 'Yes') { return }
+    $edit=@{kind=@('plan','command','flow')[$script:page];id=$script:editId}
+    $script:saveBaseToken=$script:configToken; Set-SaveState 'saving'; Update-Buttons; Send-Action 'deleteEntity' $edit
+})
+$script:c.CheckButton.Add_Click({ try { if ($script:page -eq 4) { Send-Action 'validateJson' $null '' $script:c.JsonEditor.Text } else { Send-Action 'validateEntity' (Build-Edit) } } catch { Feedback $_.Exception.Message $true } })
+$script:c.TestButton.Add_Click({ Send-Action 'testRun' $null $script:editId })
+$script:c.RunButton.Add_Click({ Send-Action 'previewRun' $null $script:editId })
+$script:c.ResultsButton.Add_Click({
+    $planId=$script:editId
+    $run=$script:state.runs | Where-Object planId -eq $planId | Select-Object -First 1
+    if (-not $run) { return }
+    # 复用正常换页以保存草稿，随后按计划 ID 定位，重命名或同名任务都不会选错记录。
+    $script:c.WorkspaceTabs.SelectedIndex=3
+    $script:c.RunsGrid.SelectedItem=$run
+    $script:c.RunsGrid.ScrollIntoView($run); Show-Run
+})
+$script:c.MoreButton.Add_Click({
+    $script:c.MorePopup.IsOpen=-not $script:c.MorePopup.IsOpen
+    if ($script:c.MorePopup.IsOpen) { [void]$script:c.ReloadButton.Focus() }
+})
+$script:c.MorePopup.Add_PreviewKeyDown({
+    param($sender,$eventArgs)
+    if ($eventArgs.Key -eq 'Escape') { $script:c.MorePopup.IsOpen=$false; [void]$script:c.MoreButton.Focus(); $eventArgs.Handled=$true }
+})
+foreach ($id in @('ReloadButton','CheckButton','DeleteButton','LogsButton','HideButton','QuitButton')) {
+    $script:c[$id].Add_Click({ $script:c.MorePopup.IsOpen=$false })
+}
+$script:c.PauseButton.Add_Click({ $script:pauseBaseToken=$script:configToken; $script:pausePending=$true; Update-Buttons; Send-Action 'togglePause' })
+$script:c.AbortShutdownButton.Add_Click({ Send-Action 'abortShutdown' })
+$script:c.RunsGrid.Add_SelectionChanged({ Show-Run })
+$script:c.StopRunButton.Add_Click({ if ($script:c.RunsGrid.SelectedItem) { Send-Action 'cancelRun' $null $script:c.RunsGrid.SelectedItem.id } })
+$script:c.LogsButton.Add_Click({ Send-Action 'openLogs' })
+$script:c.HideButton.Add_Click({ $script:window.Hide() })
+$script:c.QuitButton.Add_Click({
+    if ($script:pending -or $script:ownSave) { return }
+    $hasDraft=$script:dirty -or $script:drafts.Count -gt 0
+    if (-not $hasDraft -or [Windows.MessageBox]::Show($script:window,'退出将放弃各页面未保存的草稿，是否退出？','未保存的修改','YesNo','Warning') -eq 'Yes') { $script:quitting=$true; $script:window.Close() }
+})
+# 时长控件统一使用“天 + 完整时刻”的弹层；模板内的原生时间控件负责秒级范围。
+foreach ($id in @('RelativeValue','PlanRetrySeconds','PlanTimeout','StepDelay','StepRetrySeconds','StepTimeout')) {
+    $control=$script:c[$id]; [void]$control.ApplyTemplate()
+    $picker=$control.Template.FindName('DurationDay',$control); $picker.ItemsSource=@(0..24 | ForEach-Object { $_.ToString('00') })
+    [Windows.Automation.AutomationProperties]::SetAutomationId($picker,$id + 'Day')
+    $control.Template.FindName('DurationTime',$control).Name=$id + 'TimePicker'
+    $popup=$control.Template.FindName('DurationPopup',$control); $popup.Tag=$control
+    $popup.Add_Opened({ param($sender,$eventArgs); Open-Duration $sender.Tag })
+    $popup.Add_PreviewKeyDown({
+        param($sender,$eventArgs)
+        if ($eventArgs.Key -eq 'Escape') { $sender.IsOpen=$false; [void]$sender.Tag.Focus(); $eventArgs.Handled=$true }
+    })
+    $apply=$control.Template.FindName('DurationApply',$control); $apply.Tag=$control
+    [Windows.Automation.AutomationProperties]::SetAutomationId($apply,$id + 'Apply')
+    $apply.Add_Click({ param($sender,$eventArgs); Apply-Duration $sender.Tag; $eventArgs.Handled=$true })
+    $cancel=$control.Template.FindName('DurationCancel',$control); $cancel.Tag=$control
+    $cancel.Add_Click({ param($sender,$eventArgs); $sender.Tag.Template.FindName('DurationPopup',$sender.Tag).IsOpen=$false; [void]$sender.Tag.Focus(); $eventArgs.Handled=$true })
+    [Windows.Automation.AutomationProperties]::SetAutomationId($control.Template.FindName('DurationToggle',$control),$id + 'Picker')
+    $control.Add_PreviewKeyDown({
+        param($sender,$eventArgs)
+        if ($eventArgs.Key -in @('Enter','Space','Down')) { $sender.Template.FindName('DurationPopup',$sender).IsOpen=$true; $eventArgs.Handled=$true }
+    })
+    $control.Add_TextChanged({ param($sender,$eventArgs); Update-DurationDisplay $sender })
+    $control.Add_IsVisibleChanged({ param($sender,$eventArgs); if (-not $sender.IsVisible) { $sender.Template.FindName('DurationPopup',$sender).IsOpen=$false } })
+    Update-DurationDisplay $control
+}
+$script:window.Add_PreviewMouseDown({
+    # 下拉框本身会创建弹出窗口；父弹层不能仅依赖鼠标捕获自动关闭，否则会选择后无法继续操作。
+    foreach ($id in @('RelativeValue','PlanRetrySeconds','PlanTimeout','StepDelay','StepRetrySeconds','StepTimeout')) {
+        $control=$script:c[$id]; $popup=$control.Template.FindName('DurationPopup',$control)
+        if (-not $popup.IsOpen -or $control.IsMouseOver -or $popup.Child.IsMouseOver) { continue }
+        if (-not $control.Template.FindName('DurationDay',$control).IsDropDownOpen) { $popup.IsOpen=$false }
+    }
+})
+$script:window.Add_Deactivated({
+    foreach ($id in @('RelativeValue','PlanRetrySeconds','PlanTimeout','StepDelay','StepRetrySeconds','StepTimeout')) {
+        $control=$script:c[$id]; $control.Template.FindName('DurationPopup',$control).IsOpen=$false
+    }
+})
+if ($TestMode) { return }
+$script:window.Add_Closing({ param($sender,$eventArgs); if (-not $script:quitting) { $eventArgs.Cancel=$true; $script:window.Hide(); return }; Send-Action 'quit' })
+$script:window.Add_SourceInitialized({ $interop=New-Object Windows.Interop.WindowInteropHelper($script:window); [WinToolTaskbar]::Configure($interop.Handle,$env:WINTOOL_LAUNCH,$env:WINTOOL_ICON) })
+$script:window.Add_ContentRendered({ $interop=New-Object Windows.Interop.WindowInteropHelper($script:window); [WinToolTaskbar]::ShowButton($interop.Handle); Write-Message @{ type='ready'; appId=[WinToolMessages]::AppId() } })
+}

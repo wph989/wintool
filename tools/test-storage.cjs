@@ -1,0 +1,48 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createTestEnvironment } = require('./test-helpers.cjs');
+const check = createTestEnvironment('storage-check');
+const { RuntimeDatabase } = require('../dist/modules/tasks/runtime-database');
+const { RuntimeRepository } = require('../dist/modules/tasks/repository');
+const files = { database: path.join(check.root, 'runtime.sqlite'), history: path.join(check.root, 'history.json'), cursors: path.join(check.root, 'cursors.json') };
+function run(id, extra = {}) { return { id, name: id, targetKey: 'command:a', planId: 'p', plannedAt: 1000, createdAt: 1000 + Number(id.replace(/\D/g,'')), testMode: false, status: 'succeeded', steps: [{ command: { id: 'a', name: '命令', shell: 'cmd', script: 'echo a' }, settings: { commandId: 'a' }, status: 'succeeded', attempts: [{ startedAt: 1000, endedAt: 1001, exitCode: 0, outputTail: '中文输出'.repeat(5) }] }], ...extra }; }
+let db, repository;
+(async () => {
+  fs.writeFileSync(files.history, JSON.stringify([run('r0', { status: 'running' }), { id: 'bad', status: 'running' }]), 'utf8');
+  fs.writeFileSync(files.cursors, JSON.stringify({ p: { at: 999, signature: '旧签名' } }), 'utf8');
+  db = new RuntimeDatabase(files, 64);
+  const initial = db.initialize(2000);
+  assert.equal(initial.cursors.p, 999); assert.equal(initial.runs.length, 1); assert.equal(initial.runs[0].status, 'interrupted'); assert.equal(initial.warnings.length, 1);
+  assert.ok(fs.existsSync(files.history + '.before-sqlite.bak'));
+  db.db.exec("CREATE TEMP TRIGGER fail_claim BEFORE INSERT ON runs WHEN new.id='r1' BEGIN SELECT RAISE(ABORT,'注入事务失败'); END;");
+  assert.throws(() => db.claim(run('r1'), { planId: 'p', at: 1000 }), /事务失败/);
+  assert.equal(db.db.prepare("select at from cursors where plan_id='p'").get().at, 999);
+  assert.equal(db.detail('r1'), undefined);
+  db.db.exec('DROP TRIGGER fail_claim');
+  assert.equal(db.claim(run('r1'), { planId: 'p', at: 1000 }).accepted, true);
+  assert.equal(db.claim(run('r2'), { planId: 'p', at: 1000 }).accepted, false);
+  assert.ok(db.detail('r0').steps[0].attempts[0].outputPruned);
+  for (let i = 2; i < 104; i++) db.claim(run('r' + i));
+  assert.equal(db.summaries().length, 100);
+  assert.ok(db.db.prepare('select coalesce(sum(output_bytes),0) as n from attempts').get().n <= 64);
+  assert.equal(db.summaries()[0].steps, undefined, '摘要不能包含步骤和输出');
+  db.db.prepare('UPDATE runs SET record=? WHERE id=?').run('{broken', 'r2');
+  // 最新一条仍然有效时，损坏历史应独立隔离，不能使其余摘要消失。
+  const damaged = db.initialize(2500);
+  assert.equal(damaged.runs.length, 100, '已被容量清理的旧记录不会再次出现');
+  db.db.prepare('UPDATE runs SET record=? WHERE id=?').run('{broken', 'r100');
+  const isolated = db.initialize(2600);
+  assert.equal(isolated.runs.length, 99);
+  assert.ok(fs.readdirSync(check.root).some(name => name.includes('.quarantine-')));
+  db.close(); db = undefined;
+  repository = new RuntimeRepository(files, 64);
+  const reopened = await repository.initialize(3000);
+  assert.equal(reopened.cursors.p, 1000); assert.equal(reopened.runs.length, 99);
+  assert.equal((await repository.detail('r103')).steps[0].command.script, 'echo a');
+  await repository.close(); repository = undefined;
+  const badFiles = { ...files, database: path.join(check.root, 'bad.sqlite'), cursors: path.join(check.root, 'bad-cursors.json') };
+  fs.writeFileSync(badFiles.cursors, '{broken', 'utf8');
+  db = new RuntimeDatabase(badFiles); assert.throws(() => db.initialize(3000)); db.close(); db = undefined;
+  console.log('通过：真实 SQLite 事务回滚、游标原子登记、去重、幂等迁移、坏记录隔离、损坏游标阻止启动、100 条历史、输出预算和 Worker 读取。');
+})().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => { db?.close(); await repository?.close(); check.cleanup(); });

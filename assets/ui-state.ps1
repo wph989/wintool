@@ -1,0 +1,64 @@
+﻿# 纯状态模块：保存原始输入和版本，不依赖 WPF，供生产和测试直接调用。
+$script:cfg = $null; $script:state = $null; $script:configuration = $null
+$script:loading = $true; $script:dirty = $false; $script:pending = $false; $script:ownSave = $false
+$script:revision = 0; $script:configToken = ''; $script:editId = ''; $script:page = 0
+$script:steps = @(); $script:stepIndex = -1; $script:stepDirty = $false; $script:quitting = $false
+$script:drafts = @{}; $script:pageSelections = @{}; $script:draftId = ''; $script:inlineName = ''; $script:planCommandId = ''; $script:plansToken = ''
+$script:pausePending=$false; $script:pauseChanged=$false; $script:pauseBaseToken=''
+$script:requests=@{}
+$script:runDetails=@{}; $script:detailRequests=@{}
+# 关机/重启预设只在此处定义，入口高亮、细节折叠、预设按钮和自动命名共用同一份脚本。
+$script:presets=@{ QuickShutdown=@{name='关机';script='shutdown /s /t 60'}; QuickRestart=@{name='重启';script='shutdown /r /t 60'} }
+$script:presetScripts=[string[]]@($script:presets.Values | ForEach-Object { $_.script })
+$script:presetNames=[string[]]@($script:presets.Values | ForEach-Object { $_.name })
+$script:actionChoice=''
+
+function Copy-Value($value) { $value | ConvertTo-Json -Depth 80 | ConvertFrom-Json }
+function Set-Property($value,[string]$name,$data) { $value | Add-Member -MemberType NoteProperty -Name $name -Value $data -Force }
+function Copy-DraftValue($value) {
+    # 日期控件保存的是本地墙上时间；JSON 往返会在 PowerShell 5.1 中将它转成 UTC。
+    if ($value -is [Collections.IDictionary]) {
+        $copy=@{}
+        foreach ($key in $value.Keys) { $copy[$key]=Copy-DraftValue $value[$key] }
+        return $copy
+    }
+    return $value
+}
+function New-Draft($values) {
+    # 原始输入独立于控件与后续配置对象，未完成的输入也必须可以恢复。
+    $copy=@{}
+    foreach ($key in $values.Keys) { $copy[$key]=Copy-Value $values[$key] }
+    $copy.fields=@{}
+    foreach ($key in $values.fields.Keys) { $copy.fields[$key]=Copy-DraftValue $values.fields[$key] }
+    $copy.saveState='editing'
+    return $copy
+}
+function Set-SaveState([ValidateSet('editing','saving','syncing','saved')][string]$value) {
+    # 保存成功后仍锁定编辑，直到对应状态同步完成，避免新输入被重载覆盖。
+    $script:saveState=$value
+    $script:pending=$value -eq 'saving'; $script:ownSave=$value -eq 'syncing'
+    $script:dirty=$value -eq 'editing'
+}
+function Rebase-Drafts($drafts,[string]$baseToken,$config,[string]$token,[int]$revision) {
+    foreach ($page in @($drafts.Keys)) {
+        $draft=$drafts[$page]
+        if ($page -eq 4 -or $draft.token -ne $baseToken) { continue }
+        $collection=@('plans','commands','flows')[$page]
+        $before=@($draft.cfg.$collection | Where-Object id -eq $draft.id) | ConvertTo-Json -Depth 80 -Compress
+        $after=@($config.$collection | Where-Object id -eq $draft.id) | ConvertTo-Json -Depth 80 -Compress
+        if ($before -ne $after) { continue }
+        if ($page -eq 0 -and $draft.fields.TargetType -eq 2) {
+            $before=@($draft.cfg.commands | Where-Object id -eq $draft.planCommandId) | ConvertTo-Json -Depth 80 -Compress
+            $after=@($config.commands | Where-Object id -eq $draft.planCommandId) | ConvertTo-Json -Depth 80 -Compress
+            if ($before -ne $after) { continue }
+        }
+        $draft.cfg=Copy-Value $config; $draft.token=$token; $draft.revision=$revision
+    }
+}
+function Accept-RunDetail($cache,[string]$requestedId,$detail) {
+    if (-not $detail -or $detail.id -ne $requestedId -or $detail.version -lt 1) { return $false }
+    $previous=$cache[$requestedId]
+    if ($previous -and $previous.version -gt $detail.version) { return $false }
+    $cache[$requestedId]=$detail
+    return $true
+}

@@ -1,0 +1,308 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:wfi="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
+        xmlns:wf="clr-namespace:System.Windows.Forms;assembly=System.Windows.Forms"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="WinTool 工具箱"
+        Width="1200" Height="820" MinWidth="1000" MinHeight="720" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Canvas}" FontFamily="Microsoft YaHei UI" FontSize="13" Language="zh-CN">
+  <Window.Resources>
+    <!-- 白色编辑面与蓝灰列表分区，强调当前任务及其执行摘要，减少表单的视觉竞争。 -->
+    <SolidColorBrush x:Key="Canvas" Color="#ffffff"/><SolidColorBrush x:Key="CanvasAlt" Color="#f3f6fa"/>
+    <SolidColorBrush x:Key="Ink" Color="#223248"/><SolidColorBrush x:Key="Muted" Color="#63758a"/>
+    <SolidColorBrush x:Key="Hairline" Color="#dce4ed"/><SolidColorBrush x:Key="Action" Color="#0066cc"/>
+    <SolidColorBrush x:Key="Focus" Color="#0066cc"/><SolidColorBrush x:Key="Selected" Color="#e8f1fc"/>
+    <SolidColorBrush x:Key="Error" Color="#b13a48"/><SolidColorBrush x:Key="Warning" Color="#976017"/>
+    <SolidColorBrush x:Key="WarningSurface" Color="#fff4de"/>
+    <SolidColorBrush x:Key="Success" Color="#207344"/>
+    <Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Ink}"/></Style>
+    <Style x:Key="Caption" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="Margin" Value="0,0,0,7"/><Setter Property="FontSize" Value="12"/></Style>
+    <Style x:Key="SectionTitle" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/><Setter Property="Margin" Value="0,0,0,12"/></Style>
+    <Style TargetType="Button">
+      <Setter Property="Padding" Value="14,7"/><Setter Property="MinHeight" Value="34"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Background" Value="{StaticResource CanvasAlt}"/>
+      <Setter Property="Foreground" Value="{StaticResource Ink}"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="5"
+                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+        </Border><ControlTemplate.Triggers>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.8"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{StaticResource Focus}"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Selected}"/></Trigger></Style.Triggers>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{StaticResource Action}"/><Setter Property="Foreground" Value="White"/>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#0056ad"/></Trigger></Style.Triggers>
+    </Style>
+    <Style x:Key="MenuAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="12,7"/>
+    </Style>
+    <Style x:Key="Rail" TargetType="Button" BasedOn="{StaticResource Nav}">
+      <Setter Property="Margin" Value="7,0,7,8"/><Setter Property="Padding" Value="5,12"/><Setter Property="MinHeight" Value="66"/>
+    </Style>
+    <Style TargetType="TextBox"><Setter Property="Padding" Value="10,6"/><Setter Property="MinHeight" Value="34"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Hairline}"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{StaticResource Focus}"/></Trigger></Style.Triggers>
+    </Style>
+    <Style TargetType="ComboBoxItem"><Setter Property="Padding" Value="10,6"/></Style>
+    <Style TargetType="ComboBox"><Setter Property="MinHeight" Value="34"/><Setter Property="Padding" Value="10,5"/>
+      <Setter Property="Background" Value="{StaticResource Canvas}"/><Setter Property="BorderBrush" Value="{StaticResource Hairline}"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="IsEditable" Value="False"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+        <Grid>
+          <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+            <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+              <Border Background="White" BorderBrush="{StaticResource Hairline}" BorderThickness="1" CornerRadius="4">
+                <Path Data="M0,0 L4,4 L8,0" Stroke="{StaticResource Muted}" StrokeThickness="1.3" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              </Border>
+            </ControlTemplate></ToggleButton.Template>
+          </ToggleButton>
+          <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                            Margin="10,4,28,4" IsHitTestVisible="False" VerticalAlignment="Center"/>
+          <Border x:Name="FocusRing" BorderBrush="Transparent" BorderThickness="1" CornerRadius="4" IsHitTestVisible="False"/>
+          <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
+            <Border Background="White" BorderBrush="{StaticResource Hairline}" BorderThickness="1" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+              <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+            </Border>
+          </Popup>
+        </Grid>
+        <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="FocusRing" Property="BorderBrush" Value="{StaticResource Focus}"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="CheckBox"><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+    <!-- 原生 DateTimePicker 将整项时刻放在一个控件中，避免时、分、秒分开选择。 -->
+    <Style x:Key="TimeInput" TargetType="wfi:WindowsFormsHost">
+      <Setter Property="Width" Value="180"/><Setter Property="Height" Value="34"/>
+      <Setter Property="FontSize" Value="18"/>
+      <Setter Property="FontFamily" Value="Segoe UI"/>
+    </Style>
+    <!-- 时长用独立的天/时/分/秒选择器，文本仅作存储，避免将时长误当成一天内的时刻。 -->
+    <Style x:Key="DurationInput" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="IsReadOnly" Value="True"/><Setter Property="IsReadOnlyCaretVisible" Value="False"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox"><Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Background="White" CornerRadius="4"><Grid>
+        <ScrollViewer x:Name="PART_ContentHost" Visibility="Collapsed"/>
+        <ToggleButton x:Name="DurationToggle" Focusable="False" Cursor="Hand" AutomationProperties.Name="选择时长"
+                      IsChecked="{Binding IsOpen, ElementName=DurationPopup, Mode=TwoWay}">
+          <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
+        </ToggleButton>
+        <TextBlock x:Name="DurationDisplay" Margin="10,5,28,5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
+        <Path Data="M0,0 L4,4 L8,0" Stroke="{StaticResource Muted}" StrokeThickness="1.3" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" IsHitTestVisible="False"/>
+        <Popup x:Name="DurationPopup" Placement="Bottom" StaysOpen="True" AllowsTransparency="True">
+          <Border Background="White" BorderBrush="{StaticResource Hairline}" BorderThickness="1" CornerRadius="6" Padding="12" Width="340" KeyboardNavigation.TabNavigation="Cycle"><StackPanel>
+            <TextBlock Text="选择时长" FontWeight="SemiBold" Margin="0,0,0,10"/>
+            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="72"/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Text="天" Style="{StaticResource Caption}"/><ComboBox x:Name="DurationDay" AutomationProperties.Name="天"/></StackPanel>
+              <StackPanel Grid.Column="2"><TextBlock Text="时长" Style="{StaticResource Caption}"/><wfi:WindowsFormsHost Style="{StaticResource TimeInput}" HorizontalAlignment="Left"><wf:DateTimePicker x:Name="DurationTime" Format="Custom" CustomFormat="HH:mm:ss" ShowUpDown="True" AccessibleName="时长"/></wfi:WindowsFormsHost></StackPanel>
+            </Grid>
+            <TextBlock x:Name="DurationError" Foreground="{StaticResource Error}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0"><Button x:Name="DurationCancel" Content="取消" Margin="0,0,8,0"/><Button x:Name="DurationApply" Content="确定" Style="{StaticResource Primary}"/></StackPanel>
+          </StackPanel></Border>
+        </Popup>
+      </Grid></Border></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="TabItem">
+      <Setter Property="Padding" Value="18,10"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+        <Border x:Name="TabSurface" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,2" Padding="{TemplateBinding Padding}">
+          <ContentPresenter x:Name="TabHeader" ContentSource="Header" HorizontalAlignment="Center"/>
+        </Border><ControlTemplate.Triggers>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="TabSurface" Property="BorderBrush" Value="{StaticResource Action}"/><Setter TargetName="TabHeader" Property="TextElement.Foreground" Value="{StaticResource Action}"/><Setter TargetName="TabHeader" Property="TextElement.FontWeight" Value="SemiBold"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabSurface" Property="Background" Value="{StaticResource Selected}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="DataGrid">
+      <Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource Hairline}"/>
+      <Setter Property="GridLinesVisibility" Value="None"/><Setter Property="HeadersVisibility" Value="Column"/>
+      <Setter Property="CanUserReorderColumns" Value="False"/><Setter Property="CanUserResizeRows" Value="False"/>
+      <Setter Property="EnableRowVirtualization" Value="True"/>
+    </Style>
+    <Style TargetType="DataGridColumnHeader"><Setter Property="Background" Value="{StaticResource CanvasAlt}"/>
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="Padding" Value="14,9"/>
+      <Setter Property="BorderThickness" Value="0,0,0,1"/><Setter Property="BorderBrush" Value="{StaticResource Hairline}"/><Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style TargetType="DataGridCell"><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="14,0"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell"><Border Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"><ContentPresenter VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
+      <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{StaticResource Ink}"/></Trigger></Style.Triggers>
+    </Style>
+    <Style TargetType="DataGridRow"><Setter Property="MinHeight" Value="43"/><Setter Property="BorderThickness" Value="0,0,0,1"/>
+      <Setter Property="BorderBrush" Value="{StaticResource CanvasAlt}"/>
+      <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{StaticResource Selected}"/></Trigger>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{StaticResource Focus}"/></Trigger></Style.Triggers>
+    </Style>
+  </Window.Resources>
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border Background="{StaticResource CanvasAlt}" BorderBrush="{StaticResource Hairline}" BorderThickness="0,0,1,0">
+      <StackPanel Margin="6,20,6,0"><Image x:Name="BrandIcon" Width="32" Height="32"/>
+        <TextBlock Text="WinTool" HorizontalAlignment="Center" Margin="0,8,0,28" FontWeight="SemiBold"/>
+        <TextBlock Text="◷" FontSize="28" HorizontalAlignment="Center" Foreground="{StaticResource Focus}"/>
+        <TextBlock Text="定时任务" HorizontalAlignment="Center" Margin="0,8" FontSize="12"/></StackPanel>
+    </Border>
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions><RowDefinition Height="70"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="30"/><RowDefinition Height="54"/></Grid.RowDefinitions>
+      <DockPanel Margin="22,0" VerticalAlignment="Center">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><TextBlock x:Name="PermissionLabel" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,14,0"/>
+          <Button x:Name="PauseButton" Content="暂停计划"/><Button x:Name="AbortShutdownButton" Content="取消系统关机" Margin="8,0,0,0"/></StackPanel>
+        <StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="定时任务" FontSize="23" FontWeight="SemiBold"/>
+          <!-- 暂停影响所有任务，紧邻标题常驻显示，避免用户保存后才发现计划不会触发。 -->
+          <Border x:Name="SchedulerBadge" Background="{StaticResource Selected}" CornerRadius="4" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center"><TextBlock x:Name="SchedulerStatus" Text="正在连接" FontSize="12"/></Border>
+        </StackPanel><TextBlock x:Name="StatusLabel" Foreground="{StaticResource Muted}" Margin="0,4,0,0"/></StackPanel>
+      </DockPanel>
+      <Border x:Name="ConfigNotice" Grid.Row="1" Margin="22,0,22,8" Padding="12,8" Background="{StaticResource WarningSurface}" Visibility="Collapsed">
+        <TextBlock x:Name="ConfigNoticeText" TextWrapping="Wrap" Foreground="{StaticResource Warning}"/>
+      </Border>
+      <TabControl x:Name="WorkspaceTabs" Grid.Row="2" Margin="22,0,22,0" BorderThickness="0" Background="White">
+        <TabItem Header="任务" x:Name="PlansTab"><Grid Margin="0,14,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="22"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <Border Background="{StaticResource CanvasAlt}" CornerRadius="8" Padding="12"><Grid>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Button x:Name="NewPlanButton" Content="＋ 新建任务" Style="{StaticResource Primary}" HorizontalContentAlignment="Stretch"/>
+            <Grid Grid.Row="1" Margin="0,12,0,10"><TextBox x:Name="PlanSearch" ToolTip="搜索任务名称、内容或时间" AutomationProperties.Name="搜索任务"/>
+              <TextBlock Text="搜索任务…" Foreground="{StaticResource Muted}" Margin="11,0" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=PlanSearch}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+            </Grid>
+            <Grid Grid.Row="2">
+              <DataGrid x:Name="PlansGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="None" SelectionMode="Single" SelectionUnit="FullRow" Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="Disabled">
+                <DataGrid.Columns><DataGridTemplateColumn Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Margin="0,11">
+                  <TextBlock Text="{Binding name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding displayType}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,5,0,3" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Foreground="{StaticResource Muted}" FontSize="11"><Run Text="{Binding displayMode}"/><Run Text=" · "/><Run Text="{Binding displayEnabled}"/><Run Text=" · "/><Run Text="{Binding displayResult}"/></TextBlock>
+                </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn></DataGrid.Columns>
+              </DataGrid>
+              <TextBlock x:Name="PlansEmpty" Text="还没有任务。&#x0a;在右侧选择内容和时间，&#x0a;保存即可安排执行。" Foreground="{StaticResource Muted}" TextAlignment="Center" VerticalAlignment="Center" LineHeight="24" IsHitTestVisible="False"/>
+            </Grid>
+            <TextBlock x:Name="PlanCount" Grid.Row="3" Foreground="{StaticResource Muted}" Margin="0,10,0,0" FontSize="11"/>
+          </Grid></Border>
+          <Grid Grid.Column="2"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+            <Border Background="{StaticResource CanvasAlt}" CornerRadius="6" Padding="14,10" Margin="0,0,0,12"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="18"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><StackPanel>
+              <TextBlock x:Name="PlanHeading" Text="新建任务" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="PlanSummary" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,5,0,0" LineHeight="21"/>
+            </StackPanel><StackPanel Grid.Column="2" VerticalAlignment="Center"><CheckBox x:Name="PlanEnabled" Content="保存后启用"/><CheckBox x:Name="PlanTestMode" Content="测试模式" Margin="0,10,0,0"/></StackPanel>
+              <!-- 模式说明固定在摘要内，滚动编辑时间时仍能看到实际执行或测试跳过的含义。 -->
+              <TextBlock x:Name="PlanModeHint" Grid.Row="1" Grid.ColumnSpan="3" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="0,8,0,0"/>
+            </Grid></Border>
+            <ScrollViewer x:Name="PlanScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,10,12">
+              <TextBlock Text="执行什么" Style="{StaticResource SectionTitle}"/>
+              <WrapPanel Margin="0,0,0,8"><Button x:Name="QuickShutdown" Content="关机" Margin="0,0,6,4"/><Button x:Name="QuickRestart" Content="重启" Margin="0,0,6,4"/><Button x:Name="QuickCustom" Content="自定义命令" Margin="0,0,6,4"/><Button x:Name="QuickLibrary" Content="已有命令" Margin="0,0,6,4"/><Button x:Name="QuickFlow" Content="执行流程" Margin="0,0,0,4"/></WrapPanel>
+              <!-- 保留来源字段供草稿和配置复用，由上方入口选择，避免连续选择两次相同概念。 -->
+              <ComboBox x:Name="TargetType" Visibility="Collapsed"><ComboBoxItem Content="命令库"/><ComboBoxItem Content="执行流程"/><ComboBoxItem Content="直接填写命令"/></ComboBox>
+              <ComboBox x:Name="TargetPicker" SelectedValuePath="Tag" Margin="0,0,0,8" AutomationProperties.Name="选择已有命令或流程"/>
+              <StackPanel x:Name="InlineCommandPanel">
+                <TextBlock Text="{Binding Text, ElementName=InlineScript}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" MaxHeight="22" Foreground="{StaticResource Muted}" Margin="0,0,0,8"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding IsExpanded, ElementName=InlineDetails}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+                <Expander x:Name="InlineDetails" Header="编辑命令与执行选项" IsExpanded="True"><StackPanel Margin="0,10,0,0">
+                <TextBox x:Name="InlineScript" Height="86" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" AutomationProperties.Name="任务命令" ToolTip="直接输入要执行的命令，支持多行"/>
+                <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="138"/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                  <ComboBox x:Name="InlineShell"><ComboBoxItem Content="CMD"/><ComboBoxItem Content="PowerShell"/></ComboBox>
+                  <CheckBox x:Name="InlineSkipTest" Grid.Column="2" Content="测试时跳过这条命令" VerticalAlignment="Center"/>
+                </Grid>
+                <Expander Header="工作目录与成功退出码" Margin="0,10,0,0"><Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions>
+                  <StackPanel><TextBlock Text="工作目录（可选）" Style="{StaticResource Caption}"/><TextBox x:Name="InlineCwd"/></StackPanel>
+                  <StackPanel Grid.Column="2"><TextBlock Text="成功退出码" Style="{StaticResource Caption}"/><TextBox x:Name="InlineCodes" Text="0"/></StackPanel>
+                </Grid></Expander>
+                </StackPanel></Expander>
+              </StackPanel>
+              <TextBlock x:Name="InlineHint" Text="保存时自动存入命令库，之后可复用" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,8,0,0"/>
+              <TextBlock x:Name="TargetDescription" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+              <Border BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Margin="0,14,0,12"/>
+              <TextBlock Text="什么时候执行" Style="{StaticResource SectionTitle}"/>
+              <ComboBox x:Name="ScheduleType"><ComboBoxItem Content="每天"/><ComboBoxItem Content="指定日期时间"/><ComboBoxItem Content="多久后执行"/><ComboBoxItem Content="每周指定星期"/><ComboBoxItem Content="一次性任务（仅当天）"/></ComboBox>
+              <StackPanel x:Name="RelativeRow" Margin="0,12,0,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="230"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <TextBox x:Name="RelativeValue" Style="{StaticResource DurationInput}" Text="10" AutomationProperties.Name="等待时长"/><TextBlock Grid.Column="1" Text="后执行" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                <ComboBox x:Name="RelativeUnit" Visibility="Collapsed"><ComboBoxItem Content="分钟后"/><ComboBoxItem Content="小时后"/><ComboBoxItem Content="秒后"/></ComboBox>
+              </Grid><WrapPanel Margin="0,8,0,0"><Button x:Name="After5" Content="5 分钟" Tag="5"/><Button x:Name="After10" Content="10 分钟" Tag="10" Margin="6,0,0,0"/><Button x:Name="After30" Content="30 分钟" Tag="30" Margin="6,0,0,0"/><Button x:Name="After60" Content="1 小时" Tag="60" Margin="6,0,0,0"/></WrapPanel></StackPanel>
+              <StackPanel x:Name="DateRow" Margin="0,12,0,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions><DatePicker x:Name="TaskDate"/><StackPanel Grid.Column="2" Orientation="Horizontal"><Button x:Name="DateToday" Content="今天"/><Button x:Name="DateTomorrow" Content="明天" Margin="6,0,0,0"/></StackPanel></Grid></StackPanel>
+              <WrapPanel x:Name="WeekRow" Margin="0,12,0,0"><CheckBox x:Name="Week1" Content="周一" Margin="0,0,12,0"/><CheckBox x:Name="Week2" Content="周二" Margin="0,0,12,0"/><CheckBox x:Name="Week3" Content="周三" Margin="0,0,12,0"/><CheckBox x:Name="Week4" Content="周四" Margin="0,0,12,0"/><CheckBox x:Name="Week5" Content="周五" Margin="0,0,12,0"/><CheckBox x:Name="Week6" Content="周六" Margin="0,0,12,0"/><CheckBox x:Name="Week0" Content="周日"/></WrapPanel>
+              <StackPanel x:Name="ClockRow" Orientation="Horizontal" Margin="0,12,0,0"><wfi:WindowsFormsHost x:Name="TaskTimeHost" Style="{StaticResource TimeInput}"><wf:DateTimePicker x:Name="TaskTimePicker" Name="TaskTimePicker" Format="Custom" CustomFormat="HH:mm:ss" ShowUpDown="True" AccessibleName="执行时间"/></wfi:WindowsFormsHost></StackPanel>
+              <TextBlock x:Name="OnceHint" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+              <Border BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Margin="0,14,0,12"/>
+              <TextBlock Text="任务名称（可选，留空自动生成）" Style="{StaticResource Caption}"/><TextBox x:Name="PlanName"/>
+              <Expander x:Name="PlanAdvanced" Header="高级设置：错过处理、开始时间与重试" Margin="0,12,0,0"><StackPanel Margin="0,12,0,0">
+                <TextBlock Text="错过计划时间" Style="{StaticResource Caption}"/><ComboBox x:Name="MissedPolicy"><ComboBoxItem Content="跳过"/><ComboBoxItem Content="恢复后补一次"/></ComboBox>
+                <StackPanel x:Name="PlanStartTime" Margin="0,12,0,0"><CheckBox x:Name="PlanStartEnabled" Content="设置首条命令最早开始时间"/>
+                  <StackPanel Orientation="Horizontal" Margin="0,8,0,0" IsEnabled="{Binding IsChecked, ElementName=PlanStartEnabled}"><wfi:WindowsFormsHost x:Name="PlanStartTimeHost" Style="{StaticResource TimeInput}"><wf:DateTimePicker x:Name="PlanStartTimePicker" Name="PlanStartTimePicker" Format="Custom" CustomFormat="HH:mm:ss" ShowUpDown="True" AccessibleName="任务最早开始时间"/></wfi:WindowsFormsHost></StackPanel>
+                </StackPanel>
+                <StackPanel x:Name="PlanOptions" Margin="0,12,0,0"><UniformGrid Columns="3"><StackPanel Margin="0,0,10,0"><TextBlock Text="最大重试次数" Style="{StaticResource Caption}"/><TextBox x:Name="PlanRetries" Text="0"/></StackPanel><StackPanel Margin="0,0,10,0"><TextBlock Text="重试间隔" Style="{StaticResource Caption}"/><TextBox x:Name="PlanRetrySeconds" Style="{StaticResource DurationInput}" Text="30"/></StackPanel><StackPanel><TextBlock Text="超时（0 为不限时）" Style="{StaticResource Caption}"/><TextBox x:Name="PlanTimeout" Style="{StaticResource DurationInput}" Text="180"/></StackPanel></UniformGrid><ComboBox x:Name="PlanFailure" Margin="0,10,0,0"><ComboBoxItem Content="最终失败后终止"/><ComboBoxItem Content="最终失败后跳过继续"/></ComboBox></StackPanel>
+              </StackPanel></Expander>
+            </StackPanel></ScrollViewer>
+          </Grid>
+        </Grid></TabItem>
+        <TabItem Header="命令库" x:Name="CommandsTab"><Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="22"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <Border Background="{StaticResource CanvasAlt}" CornerRadius="8" Padding="12"><DockPanel>
+            <StackPanel DockPanel.Dock="Top"><Button x:Name="NewCommandButton" Content="＋ 新建命令" Style="{StaticResource Primary}"/><UniformGrid Columns="2" Margin="0,8,0,12"><Button x:Name="ShutdownPresetButton" Content="关机预设" Margin="0,0,4,0"/><Button x:Name="RestartPresetButton" Content="重启预设" Margin="4,0,0,0"/></UniformGrid></StackPanel>
+            <DataGrid x:Name="CommandsGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="None" Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="Disabled"><DataGrid.Columns><DataGridTemplateColumn Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Margin="0,10"><TextBlock Text="{Binding name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding shell}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn></DataGrid.Columns></DataGrid>
+          </DockPanel></Border>
+          <ScrollViewer x:Name="CommandScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,10,12">
+            <TextBlock Text="可复用命令" FontSize="20" FontWeight="SemiBold"/><TextBlock Text="保存后可用于多个任务和流程" Foreground="{StaticResource Muted}" Margin="0,5,0,18"/>
+            <TextBlock Text="命令名称" Style="{StaticResource Caption}"/><TextBox x:Name="CommandName"/>
+            <TextBlock Text="执行内容" Style="{StaticResource Caption}" Margin="0,14,0,7"/><TextBox x:Name="CommandScript" Height="180" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" FontFamily="Consolas"/>
+            <Grid Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="18"/><ColumnDefinition/></Grid.ColumnDefinitions><ComboBox x:Name="CommandShell"><ComboBoxItem Content="CMD"/><ComboBoxItem Content="PowerShell"/></ComboBox><CheckBox x:Name="CommandSkipTest" Grid.Column="2" Content="测试时跳过这条命令" VerticalAlignment="Center"/></Grid>
+            <TextBlock x:Name="CommandReferences" Foreground="{StaticResource Muted}" Margin="0,12,0,0" TextWrapping="Wrap"/>
+            <Expander Header="工作目录与成功退出码" Margin="0,18,0,0"><StackPanel Margin="0,12,0,0"><TextBlock Text="工作目录（可选）" Style="{StaticResource Caption}"/><TextBox x:Name="CommandCwd"/>
+              <TextBlock Text="成功退出码（英文逗号分隔）" Style="{StaticResource Caption}" Margin="0,12,0,7"/><TextBox x:Name="CommandCodes" Text="0"/><Button x:Name="RobocopyButton" Content="robocopy：0～7" Margin="0,8,0,0" HorizontalAlignment="Left"/>
+            </StackPanel></Expander>
+          </StackPanel></ScrollViewer>
+        </Grid></TabItem>
+        <TabItem Header="执行流程" x:Name="FlowsTab"><Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="22"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <Border Background="{StaticResource CanvasAlt}" CornerRadius="8" Padding="12"><DockPanel><Button x:Name="NewFlowButton" DockPanel.Dock="Top" Content="＋ 新建流程" Style="{StaticResource Primary}" Margin="0,0,0,12"/>
+            <DataGrid x:Name="FlowsGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" Background="Transparent" BorderThickness="0" HeadersVisibility="None" HorizontalScrollBarVisibility="Disabled"><DataGrid.Columns><DataGridTextColumn Header="流程名称" Binding="{Binding name}" Width="*"/></DataGrid.Columns></DataGrid>
+          </DockPanel></Border>
+          <ScrollViewer x:Name="FlowScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,10,12">
+          <TextBlock Text="顺序执行流程" FontSize="20" FontWeight="SemiBold"/><TextBlock Text="按顺序添加命令，最后统一保存" Foreground="{StaticResource Muted}" Margin="0,5,0,18"/>
+          <TextBlock Text="流程名称" Style="{StaticResource Caption}"/><TextBox x:Name="FlowName"/>
+          <Expander x:Name="FlowStartOptions" Header="首条命令的最早开始时间（可选）" Margin="0,12,0,12"><StackPanel x:Name="FlowStartTime" Margin="0,10,0,0"><CheckBox x:Name="FlowStartEnabled" Content="设置最早开始时间"/>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0" IsEnabled="{Binding IsChecked, ElementName=FlowStartEnabled}"><wfi:WindowsFormsHost x:Name="FlowStartTimeHost" Style="{StaticResource TimeInput}"><wf:DateTimePicker x:Name="FlowStartTimePicker" Name="FlowStartTimePicker" Format="Custom" CustomFormat="HH:mm:ss" ShowUpDown="True" AccessibleName="流程最早开始时间"/></wfi:WindowsFormsHost></StackPanel>
+          </StackPanel></Expander>
+          <DataGrid x:Name="StepsGrid" Height="140" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow"><DataGrid.Columns>
+            <DataGridTextColumn Header="顺序" Binding="{Binding order}" Width="50"/><DataGridTextColumn Header="命令" Binding="{Binding name}" Width="*"/><DataGridTextColumn Header="间隔秒" Binding="{Binding delaySec}" Width="65"/><DataGridTextColumn Header="重试" Binding="{Binding maxRetries}" Width="55"/><DataGridTextColumn Header="超时秒" Binding="{Binding timeoutSec}" Width="65"/><DataGridTextColumn Header="失败后" Binding="{Binding displayFailure}" Width="85"/></DataGrid.Columns></DataGrid>
+          <StackPanel Orientation="Horizontal" Margin="0,8,0,12"><Button x:Name="NewStepButton" Content="＋ 添加命令"/><Button x:Name="RemoveStepButton" Content="移除步骤" Margin="8,0,0,0"/><Button x:Name="StepUpButton" Content="上移" Margin="8,0,0,0"/><Button x:Name="StepDownButton" Content="下移" Margin="8,0,0,0"/></StackPanel>
+          <TextBlock x:Name="StepHeading" Text="添加命令后编辑步骤，所有修改随流程一起保存" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
+          <UniformGrid x:Name="StepEditor" Columns="3"><StackPanel Margin="0,0,12,10"><TextBlock Text="命令" Style="{StaticResource Caption}"/><ComboBox x:Name="StepCommand" SelectedValuePath="Tag"></ComboBox></StackPanel>
+            <StackPanel Margin="0,0,12,10"><TextBlock Text="距上一步结束" Style="{StaticResource Caption}"/><TextBox x:Name="StepDelay" Style="{StaticResource DurationInput}" Text="0"/></StackPanel>
+            <StackPanel Margin="0,0,0,10"><TextBlock Text="最大重试次数" Style="{StaticResource Caption}"/><TextBox x:Name="StepRetries" Text="0"/></StackPanel>
+            <StackPanel Margin="0,0,12,0"><TextBlock Text="重试间隔" Style="{StaticResource Caption}"/><TextBox x:Name="StepRetrySeconds" Style="{StaticResource DurationInput}" Text="30"/></StackPanel>
+            <StackPanel Margin="0,0,12,0"><TextBlock Text="超时（0 为不限时）" Style="{StaticResource Caption}"/><TextBox x:Name="StepTimeout" Style="{StaticResource DurationInput}" Text="180"/></StackPanel>
+            <StackPanel><TextBlock Text="最终失败后" Style="{StaticResource Caption}"/><ComboBox x:Name="StepFailure"><ComboBoxItem Content="终止流程"/><ComboBoxItem Content="跳过继续"/></ComboBox></StackPanel>
+          </UniformGrid>
+        </StackPanel></ScrollViewer></Grid></TabItem>
+        <TabItem Header="运行历史" x:Name="HistoryTab"><Grid Margin="0,14,0,0"><Grid.RowDefinitions><RowDefinition Height="200"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+          <DataGrid x:Name="RunsGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow"><DataGrid.Columns><DataGridTextColumn Header="创建时间" Binding="{Binding displayTime}" Width="180"/><DataGridTextColumn Header="名称" Binding="{Binding name}" Width="*"/><DataGridTextColumn Header="模式" Binding="{Binding displayMode}" Width="80"/><DataGridTextColumn Header="状态" Binding="{Binding displayStatus}" Width="180"/></DataGrid.Columns></DataGrid>
+          <DockPanel Grid.Row="1" Margin="0,10"><Button x:Name="StopRunButton" DockPanel.Dock="Right" Content="停止本次运行"/><TextBlock Text="活动运行全部保留 · 终态补足到 100 条 · 输出正文预算 64 MiB" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/></DockPanel>
+          <TextBox x:Name="RunDetails" Grid.Row="2" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" VerticalContentAlignment="Top"/>
+        </Grid></TabItem>
+        <TabItem Header="JSON 配置" x:Name="JsonTab"><Grid Margin="0,14,0,0"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions><TextBlock Text="完整配置 · 与图形界面共用校验，保存后生效" Foreground="{StaticResource Muted}" Margin="0,0,0,10"/><TextBox x:Name="JsonEditor" Grid.Row="1" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas" FontSize="14" VerticalContentAlignment="Top" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/></Grid></TabItem>
+      </TabControl>
+      <TextBlock x:Name="Feedback" Grid.Row="3" Margin="22,6,22,0" Text="正在加载配置…" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      <Border Grid.Row="4" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Padding="16,7"><DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="ResultsButton" Content="查看本任务结果"/><Button x:Name="TestButton" Content="测试运行" Margin="8,0,0,0"/><Button x:Name="RunButton" Content="立即执行" Margin="8,0,0,0"/><Button x:Name="SaveButton" Content="保存计划" Style="{StaticResource Primary}" Margin="8,0,0,0" MinWidth="96"/></StackPanel>
+        <StackPanel Orientation="Horizontal"><Button x:Name="MoreButton" ToolTip="重新载入、检查配置、删除、日志及窗口操作">
+          <!-- 展开时由弹层的外部点击关闭；入口不再接收同一次按下，避免 Click 随后重新打开。 -->
+          <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Style.Triggers>
+            <DataTrigger Binding="{Binding IsOpen, ElementName=MorePopup}" Value="True"><Setter Property="IsHitTestVisible" Value="False"/></DataTrigger>
+          </Style.Triggers></Style></Button.Style>
+          <StackPanel Orientation="Horizontal"><TextBlock Text="更多操作"/><Path Data="M0,0 L4,4 L8,0" Stroke="{StaticResource Muted}" StrokeThickness="1.3" Width="8" Height="4" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel></Button>
+          <TextBlock x:Name="SaveState" Text="正在加载" Foreground="{StaticResource Muted}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+      </DockPanel></Border>
+      <!-- 低频与破坏性动作按需展开，底部只保留任务的主要路径；使用同一组事件避免两套业务入口。 -->
+      <Popup x:Name="MorePopup" PlacementTarget="{Binding ElementName=MoreButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True">
+        <Border Background="White" BorderBrush="{StaticResource Hairline}" BorderThickness="1" CornerRadius="6" Padding="6" Width="190" KeyboardNavigation.TabNavigation="Cycle"><StackPanel>
+          <Button x:Name="ReloadButton" Content="重新载入" Style="{StaticResource MenuAction}"/>
+          <Button x:Name="CheckButton" Content="检查配置" Style="{StaticResource MenuAction}" Margin="0,4,0,0"/>
+          <Button x:Name="DeleteButton" Content="删除" Foreground="{StaticResource Error}" Style="{StaticResource MenuAction}" Margin="0,4,0,0"/>
+          <Separator Margin="0,6"/>
+          <Button x:Name="LogsButton" Content="打开日志" Style="{StaticResource MenuAction}"/>
+          <Button x:Name="HideButton" Content="收起到托盘" Style="{StaticResource MenuAction}" Margin="0,4,0,0"/>
+          <Button x:Name="QuitButton" Content="退出工具箱" Style="{StaticResource MenuAction}" Margin="0,4,0,0"/>
+        </StackPanel></Border>
+      </Popup>
+    </Grid>
+  </Grid>
+</Window>

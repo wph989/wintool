@@ -1,0 +1,10 @@
+# 统一版本库文本换行，避免不同 Windows Git 配置产生整文件差异。
+* text=auto eol=lf
+
+# Windows 启动脚本保留原生换行，确保本地直接运行。
+*.cmd text eol=crlf
+*.vbs text eol=crlf
+
+# 图像按二进制处理，避免换行转换损坏资源。
+*.png binary
+*.ico binary

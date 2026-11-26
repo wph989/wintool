@@ -1,0 +1,4 @@
+# pkg 的构建依赖需要初始化平台二进制，只允许 esbuild 执行安装脚本。
+# pkg 的构建依赖需要初始化平台二进制,只允许 esbuild 的安装脚本。
+allowBuilds:
+  esbuild: true

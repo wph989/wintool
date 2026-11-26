@@ -1,0 +1,29 @@
+# 依赖和编译、打包产物由 pnpm 与构建脚本重新生成。
+/node_modules/
+/dist/
+*.tsbuildinfo
+
+# 图标及内嵌代码有统一生成入口，避免同时维护两份来源。
+/assets/icon.png
+/assets/icon.ico
+/src/core/icon.ts
+
+# 回归测试目录包含临时配置、日志、进程记录和截图。
+/.*-check-*/
+
+# 项目使用 pnpm，只维护 pnpm-lock.yaml；保留本地历史 npm 锁文件。
+/package-lock.json
+
+# 本地编辑器设置和临时文件不属于项目源码。
+/.idea/
+/.vscode/
+# Claude 的本机认证与权限设置保存在本地文件，避免凭据进入提交。
+/.claude/settings.local.json
+# settings.json 内含本机 API 密钥与代理配置，绝不提交。
+/.claude/settings.json
+*.tmp
+*.log
+
+# Windows 资源管理器自动产生的文件。
+Thumbs.db
+desktop.ini

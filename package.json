@@ -1,0 +1,38 @@
+{
+  "name": "wintool",
+  "version": "0.1.0",
+  "description": "Windows 桌面工具箱:定时任务、可复用命令与顺序执行流程",
+  "main": "dist/index.js",
+  "bin": "dist/index.js",
+  "license": "MIT",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "icon": "node tools/gen-icon.cjs",
+    "build": "pnpm run icon && tsc && node tools/build-host.cjs",
+    "test": "pnpm run build && node --test tools/test-config.cjs tools/test-output.cjs tools/test-runtime.cjs tools/test-resources.cjs tools/test-instance.cjs tools/test-tasks.cjs tools/test-storage.cjs tools/test-storage-boundaries.cjs tools/test-editor.cjs",
+    "test:ui": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-ui.ps1",
+    "dev": "pnpm run build && node dist/index.js",
+    "package": "pnpm run build && pkg . -t node24-win-x64 -o dist/WinTool.exe && node tools/make-gui.cjs dist/WinTool.exe"
+  },
+  "pkg": {
+    "assets": [
+      "assets/ui.ps1",
+      "assets/ui-*.ps1",
+      "assets/workspace.xaml",
+      "dist/native/command-host.exe",
+      "node_modules/systray2/traybin/tray_windows_release.exe",
+      "../node_modules/systray2/traybin/tray_windows_release.exe"
+    ],
+    "scripts": ["dist/modules/tasks/runtime-worker.js"]
+  },
+  "dependencies": {
+    "iconv-lite": "0.7.3",
+    "systray2": "2.1.4"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@yao-pkg/pkg": "6.25.0",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,262 @@
+/* 采用 DevToys 官方深色工作区的层次,让导航、操作区和控件保持同一套桌面语言。 */
+:root {
+  color-scheme: dark;
+  --canvas: #202020;
+  --surface: #2b2b2b;
+  --navigation: #191919;
+  --ink: #f2f2f2;
+  --muted: #aaaaaa;
+  --line: #3c3c3c;
+  --blue: #60cdff;
+  --selected: #333333;
+  font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  color: var(--ink);
+  background: #131619;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 24px 30px; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+button, a, input, select, textarea { outline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--blue); }
+a { color: var(--blue); text-decoration: none; }
+button { min-height: 34px; padding: 7px 13px; border: 1px solid #515151; border-radius: 5px; background: #363636; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+button:hover { background: #404040; }
+button:disabled { opacity: .45; cursor: default; }
+.primary { background: var(--blue); color: #09222f; border-color: var(--blue); font-weight: 600; }
+.primary:hover { background: #8bdcff; }
+.quiet { background: transparent; border-color: transparent; }
+.quiet:hover { background: #333333; }
+.icon-button { width: 34px; padding: 7px; }
+.icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+.description, .muted { color: var(--muted); font-size: 12px; }
+h1 { font-size: 27px; font-weight: 600; margin: 0 0 7px; letter-spacing: -.3px; }
+h2 { font-size: 18px; font-weight: 600; margin: 0; }
+h3 { font-size: 14px; font-weight: 600; margin: 0; }
+p { margin: 0; }
+.presentation { max-width: 1220px; margin: 0 auto 17px; display: flex; align-items: center; justify-content: space-between; gap: 20px; font-size: 12px; }
+.presentation strong { font-weight: 600; }
+.presentation span { margin-left: 12px; color: #909aa5; }
+.presentation-links { display: flex; gap: 20px; }
+.app { max-width: 1220px; min-height: 790px; margin: auto; border: 1px solid #484848; border-radius: 9px; overflow: hidden; background: var(--canvas); box-shadow: 0 12px 40px #0003; }
+.titlebar { height: 43px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; background: var(--canvas); }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.brandmark { width: 22px; height: 22px; display: grid; place-items: center; color: #fff; background: #0066cc; border-radius: 5px; }
+.brandmark .icon { width: 16px; height: 16px; }
+.caption-buttons { display: flex; gap: 28px; color: #bbb; font: 15px "Segoe UI", sans-serif; }
+.shell { display: grid; grid-template-columns: 218px minmax(0, 1fr); min-height: 746px; }
+.navigation { background: var(--navigation); padding: 15px 10px; display: flex; flex-direction: column; }
+.search { position: relative; margin: 4px 5px 20px; display: block; }
+.search > i { position: absolute; right: 10px; top: 10px; color: #ccc; }
+.search .icon { width: 16px; height: 16px; }
+.search input { width: 100%; padding: 9px 33px 8px 11px; background: #282828; color: white; border: 1px solid #484848; border-bottom: 2px solid #7fbedc; border-radius: 4px; font-size: 12px; }
+.search kbd { display: none; }
+.nav-button { width: 100%; justify-content: flex-start; padding: 10px 12px; margin-bottom: 5px; gap: 12px; border: 0; background: transparent; position: relative; text-align: left; font-size: 13px; }
+.nav-button.active { background: #303030; color: white; }
+.nav-button.active::before { content: ""; position: absolute; left: -3px; width: 3px; top: 11px; bottom: 11px; border-radius: 3px; background: var(--blue); }
+.nav-label { color: #858585; font-size: 11px; margin: 23px 12px 10px; }
+.nav-bottom { margin-top: auto; padding-top: 35px; }
+.nav-status { margin: 16px 11px 0; padding-top: 15px; border-top: 1px solid #333; display: flex; align-items: center; gap: 7px; font-size: 11px; color: #929292; }
+.dot { width: 5px; height: 5px; background: var(--blue); border-radius: 50%; }
+.main { min-width: 0; padding: 16px 32px 22px; }
+.topbar { margin-bottom: 24px; }
+.crumb { font-size: 11px; color: #999; display: flex; align-items: center; gap: 9px; }
+.crumb b { color: #bbb; font-weight: 400; }
+.page-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
+.segment { display: flex; gap: 3px; padding: 3px; background: #292929; border: 1px solid #414141; border-radius: 6px; }
+.segment button { min-height: 30px; padding: 5px 12px; font-size: 12px; background: transparent; border-color: transparent; border-radius: 3px; }
+.segment button.selected { background: #3a3a3a; color: white; border-color: #4e4e4e; }
+.segment button.selected .icon { color: var(--blue); }
+.segment .icon { width: 16px; height: 16px; }
+.summary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 17px; font-size: 11px; color: #aaa; }
+.summary-main, .summary-actions { display: flex; align-items: center; gap: 9px; }
+.summary-main > i { color: var(--blue); }
+.summary-main .icon { width: 15px; height: 15px; }
+.summary-divider { color: #666; }
+.summary button { min-height: 28px; padding: 3px 8px; font-size: 11px; border-color: transparent; background: transparent; }
+.summary button:hover { background: #333; }
+.summary button .icon { width: 16px; height: 16px; }
+.mode-badge { color: var(--blue); font-size: 11px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }
+.toolbar-left, .toolbar-right { display: flex; align-items: center; gap: 9px; }
+.task-picker-bar { background: #272727; padding: 11px 12px; border: 1px solid #393939; border-radius: 6px; margin-bottom: 25px; }
+.task-picker-bar label { font-size: 12px; color: #aaa; margin-right: 3px; }
+.task-picker-bar button { font-size: 12px; }
+.task-picker-bar select { width: 190px; font-size: 12px; }
+.task-picker-bar .description { font-size: 11px; }
+.toolbar-right .quiet { padding: 6px 8px; }
+select, input { background: #333; color: #f2f2f2; min-height: 34px; padding: 7px 10px; border: 1px solid #515151; border-radius: 4px; }
+select:hover, input:hover { background: #383838; }
+.task-layout, .task-layout.editing { display: block; }
+.editor { padding: 0; margin: 0; border: 0; background: transparent; }
+.editor-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 17px; }
+.eyebrow { display: block; color: #999; font-size: 10px; margin-bottom: 4px; }
+.editor-head-actions { display: flex; align-items: center; gap: 12px; }
+.editor-head-actions .description { font-size: 11px; }
+.editor-head-actions .icon-button { margin-left: 6px; }
+/* 横向设置行直接对应 PowerToys 的名称、说明和右侧操作控件,不再把编辑器塞入侧面卡片。 */
+.settings-list { border: 1px solid #393939; border-radius: 6px; overflow: hidden; background: var(--surface); }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 22px; padding: 19px 20px; min-height: 83px; border-bottom: 1px solid #3b3b3b; }
+.setting-row:last-child { border-bottom: 0; }
+.setting-label { display: flex; align-items: center; gap: 17px; min-width: 0; }
+.setting-label > i { color: #ddd; }
+.setting-label label { font-size: 13px; font-weight: 400; }
+.setting-label p { font-size: 11px; color: #aaa; margin-top: 4px; }
+.setting-row > select { min-width: 194px; }
+.setting-row > input { width: 310px; max-width: 48%; font-size: 12px; }
+.time-control { display: flex; align-items: center; gap: 8px; }
+.time-control select { width: 83px; min-height: 39px; font-size: 19px; font-family: "Segoe UI", sans-serif; padding-left: 12px; }
+.time-control > span { font-size: 18px; color: #aaa; }
+.date-control { display: flex; align-items: center; gap: 10px; }
+.date-shortcuts { display: flex; gap: 5px; }
+.date-shortcuts button { min-height: 28px; padding: 4px 8px; font-size: 11px; }
+.date-control input { width: 168px; font-size: 12px; }
+.switch { min-height: 20px; height: 20px; width: 37px; padding: 2px; border: 1px solid #9e9e9e; border-radius: 20px; background: #333; display: flex; justify-content: flex-start; flex: none; }
+.switch::after { content: ""; height: 14px; width: 14px; border-radius: 50%; background: #ccc; }
+.switch[aria-checked="true"] { background: var(--blue); border-color: var(--blue); justify-content: flex-end; }
+.switch[aria-checked="true"]::after { background: #123b50; }
+.switch:hover { background: #404040; }
+.switch[aria-checked="true"]:hover { background: #8bdcff; }
+.advanced { margin-top: 10px; border: 1px solid #393939; border-radius: 6px; background: var(--surface); }
+.advanced summary { cursor: pointer; padding: 17px 20px; font-size: 13px; }
+.advanced summary > span { display: inline-flex; align-items: center; gap: 17px; flex-wrap: wrap; }
+.advanced summary .icon { width: 18px; height: 18px; }
+.advanced summary b { font-weight: 400; }
+.advanced summary small { color: #999; font-size: 11px; margin-left: 4px; }
+.advanced[open] summary { border-bottom: 1px solid #3c3c3c; }
+.advanced-fields { padding: 0; }
+.duration-control { width: 194px; }
+.duration-control select, .duration-control input { width: 100%; font-size: 12px; }
+.duration-control input { margin-top: 7px; }
+.field-note { font-size: 11px; color: #aaa; margin-top: 5px; }
+.form-preview { display: flex; flex-direction: column; gap: 2px; margin: 21px 2px; }
+.form-preview p { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.form-preview .icon { width: 16px; height: 16px; color: var(--blue); }
+.editor-footer { display: flex; justify-content: space-between; align-items: center; padding-top: 19px; margin-top: 12px; border-top: 1px solid #393939; gap: 14px; }
+.editor-footer > div { display: flex; gap: 9px; }
+.editor-footer button { font-size: 12px; }
+.editor-footer .description { font-size: 11px; }
+.section-head { display: flex; align-items: center; justify-content: space-between; margin: 25px 0 12px; }
+.section-head h2 { font-size: 14px; }
+.section-head a { font-size: 11px; }
+.task-list { border: 1px solid #3b3b3b; border-radius: 6px; overflow: hidden; }
+.task-row { display: flex; align-items: center; gap: 20px; padding: 19px; border-bottom: 1px solid #3b3b3b; background: #2b2b2b; }
+.task-row:last-child { border: 0; }
+.task-row.selected { background: #333; }
+.task-time { font: 600 24px/1.25 "Segoe UI", sans-serif; min-width: 76px; }
+.task-time small { display: block; color: #999; font: 11px/1.5 "Segoe UI", sans-serif; margin-top: 5px; }
+.task-content { min-width: 0; flex: 1; }
+.task-content p { font-size: 11px; color: #aaa; margin-top: 5px; }
+.task-actions { display: flex; align-items: center; gap: 10px; }
+.task-state { font-size: 10px; color: #aaa; }
+.list-note { display: flex; align-items: center; gap: 7px; color: #999; font-size: 11px; margin-top: 13px; }
+.list-note .icon { width: 15px; height: 15px; }
+.task-empty { padding: 35px; text-align: center; color: #aaa; font-size: 12px; }
+.task-empty h3 { margin: 10px 0; color: #eee; }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(275px,1fr)); gap: 15px; }
+.tool-card { display: grid; grid-template-columns: 68px 1fr; align-content: center; align-items: center; gap: 7px 17px; position: relative; text-align: left; padding: 23px 20px; min-height: 144px; background: #2e2e2e; border-color: #353535; border-radius: 6px; }
+.tool-icon { grid-column: 1; grid-row: 1 / 3; width: 68px; height: 68px; display: grid; place-items: center; border-radius: 5px; background: #383838; color: #f1f1f1; }
+.tool-icon .icon { width: 36px; height: 36px; stroke-width: 1.2; }
+.tool-card h3 { grid-column: 2; margin: 0; font-size: 15px; }
+.tool-card .description { grid-column: 2; font-size: 11px; line-height: 1.6; }
+.tool-card .category { display: none; }
+.tool-card .arrow { position: absolute; right: 13px; top: 11px; color: #999; }
+.tool-card .arrow .icon { width: 15px; height: 15px; }
+.home-task { display: flex; align-items: center; justify-content: space-between; padding: 17px 19px; background: #2b2b2b; border: 1px solid #3c3c3c; gap: 15px; }
+.home-task:first-child { border-radius: 6px 6px 0 0; }
+.home-task:last-child { border-top: 0; border-radius: 0 0 6px 6px; }
+.home-task-title { display: flex; align-items: center; gap: 14px; }
+.home-task-title p { font-size: 11px; margin-top: 4px; }
+.home-task button { font-size: 11px; }
+.hint-card { margin-top: 20px; font-size: 11px; color: #a6a6a6; display: flex; align-items: center; gap: 9px; }
+.hint-card .icon { width: 16px; height: 16px; }
+.empty-search, .empty-home { color: #aaa; padding: 20px 0; font-size: 12px; }
+.app-footer { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding-top: 17px; border-top: 1px solid #333; margin-top: 34px; font-size: 10px; color: #818181; }
+.app-footer button { font-size: 10px; min-height: 25px; padding: 3px 5px; color: #aaa; }
+.app-footer .icon { width: 14px; height: 14px; }
+.json-intro { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 12px; color: #aaa; }
+.json-intro .icon { width: 17px; height: 17px; }
+.code-shell { border: 1px solid #414141; border-radius: 6px; overflow: hidden; }
+.code-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 15px; background: #303030; border-bottom: 1px solid #414141; font-size: 12px; }
+.code-head-left, .code-head-right { display: flex; align-items: center; gap: 8px; }
+.code-head-right { flex-wrap: wrap; }
+.code-head button { font-size: 11px; min-height: 27px; padding: 4px 8px; }
+.code { display: grid; grid-template-columns: 44px minmax(0,1fr); height: 420px; background: #242424; }
+.line-numbers { height: 420px; overflow: hidden; padding: 14px 9px; white-space: pre; text-align: right; font: 13px/22px Consolas,monospace; color: #777; background: #242424; user-select: none; }
+.code textarea { height: 420px; width: 100%; padding: 14px 15px; border: 0; border-radius: 0; resize: none; white-space: pre; tab-size: 2; background: #242424; color: #c4dcf0; font: 13px/22px Consolas,"Microsoft YaHei UI",monospace; }
+.code textarea:focus-visible { outline: 1px solid #60cdff; outline-offset: -1px; }
+.code-footer { display: flex; align-items: center; justify-content: space-between; padding: 9px 15px; background: #303030; border-top: 1px solid #414141; color: #aaa; font-size: 10px; }
+.json-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; }
+.json-actions p { font-size: 11px; color: #999; }
+.json-actions .buttons { display: flex; gap: 8px; }
+.json-actions button { font-size: 12px; }
+.dirty-mark { color: #f3cd84; font-size: 10px; }
+.error { color: #ffb4ab; font-size: 12px; margin-top: 10px; }
+.json-message { padding: 12px 15px; border-radius: 5px; border: 1px solid #80524d; background: #3c2929; }
+.json-message.valid { background: #233642; border-color: #426a81; color: var(--blue); }
+dialog { width: 440px; padding: 25px; border: 1px solid #515151; border-radius: 9px; background: #292929; color: #eee; }
+dialog::backdrop { background: #0008; }
+dialog h2 { font-size: 21px; margin-bottom: 16px; }
+dialog > p { font-size: 12px; color: #aaa; }
+dialog .setting-row { padding: 17px 0; margin-top: 13px; border-top: 1px solid #444; border-bottom: 0; }
+dialog .setting-row .description { margin-top: 4px; font-size: 11px; }
+.form-row { display: flex; gap: 15px; }
+.form-row > .field { flex: 1; min-width: 0; }
+.field { margin: 19px 0 0; }
+.field label { display: block; margin-bottom: 7px; font-size: 12px; }
+.field input, .field select { width: 100%; font-size: 12px; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+.dialog-buttons button { font-size: 12px; }
+.toast { position: fixed; z-index: 10; bottom: 25px; left: 50%; transform: translateX(-50%); background: #363636; color: #eee; border: 1px solid #555; border-radius: 6px; padding: 12px 20px; font-size: 12px; }
+@media(max-width:1150px) {
+  body { padding: 15px; }
+  .shell { grid-template-columns: 190px minmax(0,1fr); }
+  .main { padding: 16px 23px 20px; }
+  .task-picker-bar .description { display: none; }
+  .toolbar-left, .toolbar-right { flex-wrap: wrap; }
+  .toolbar-right .quiet { font-size: 11px; }
+  .summary { align-items: flex-start; }
+  .presentation span { display: none; }
+}
+@media(max-width:800px) {
+  body { padding: 12px; }
+  .shell { grid-template-columns: 57px minmax(0,1fr); }
+  .navigation { padding: 15px 5px; }
+  .navigation .search, .nav-button > span, .nav-label, .nav-status { display: none; }
+  .nav-button { padding: 10px; justify-content: center; margin-bottom: 11px; }
+  .main { padding: 16px 18px; }
+  .page-heading { flex-wrap: wrap; }
+  .toolbar-left { width: 100%; justify-content: space-between; }
+  .toolbar-right { width: 100%; justify-content: flex-end; }
+  .setting-row { gap: 15px; padding: 17px 14px; }
+  .setting-label { gap: 11px; }
+  .setting-label p { max-width: 170px; }
+  .setting-row > select { min-width: 140px; width: 140px; }
+  .time-control select { width: 60px; font-size: 16px; padding: 7px; }
+  .date-control { flex-direction: column; align-items: flex-end; }
+  .setting-row > input { width: 50%; }
+  .duration-control { width: 145px; }
+  .advanced summary small { margin-left: 35px; }
+  .editor-footer .description { display: none; }
+  .editor-footer { justify-content: flex-end; }
+  .presentation { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .app-footer { align-items: flex-start; }
+  .task-row { padding: 15px 12px; gap: 12px; }
+  .task-time { min-width: 65px; font-size: 21px; }
+  .task-state { display: none; }
+  .task-actions { gap: 4px; }
+  .json-actions { flex-wrap: wrap; }
+  .code-footer { flex-wrap: wrap; gap: 4px; }
+}
+@media(max-width:480px) {
+  .setting-row { flex-direction: column; align-items: stretch; gap: 14px; }
+  .setting-row > select, .setting-row > input, .duration-control { width: 100%; max-width: none; }
+  .time-control { justify-content: flex-end; }
+  .task-picker-bar select { width: 170px; }
+  .segment button { padding: 5px 9px; }
+  .task-content p { display: none; }
+  .task-time { font-size: 18px; }
+  .task-actions .icon-button { width: 25px; padding: 4px; }
+}
+@media(prefers-reduced-motion:reduce) { * { transition: none !important; } }

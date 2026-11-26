@@ -1,0 +1,158 @@
+import { launchDetached } from './core/process';
+import { ensureDirs, paths } from './core/paths';
+import { Logger } from './core/logger';
+import { ConfigStore } from './core/config';
+import { Notifier } from './core/notify';
+import { Tray } from './core/tray';
+import { DesktopWindow } from './core/window';
+import { registerModule, listModules, initAll, startAll, disposeAll } from './core/registry';
+import type { ModuleContext } from './core/module';
+import { TasksModule } from './modules/tasks';
+import { validateTasks } from './modules/tasks/validation';
+import { createDefaultTasksConfig } from './modules/tasks/types';
+import { SingleInstance } from './core/instance';
+import { RuntimeRepository } from './modules/tasks/repository';
+import { CommandSupervisor } from './core/command';
+import { editTasks, deleteEntity } from './modules/tasks/editor';
+import type { TasksConfig } from './modules/tasks/types';
+
+const log = new Logger('main');
+const APP_TITLE = 'WinTool';
+let tray: Tray | null = null;
+let desktop: DesktopWindow | null = null;
+let config: ConfigStore | null = null;
+const notifier = new Notifier();
+const instance = new SingleInstance(() => desktop?.show());
+const commands = new CommandSupervisor(paths.dataDir);
+
+function alertBox(message: string): void {
+  try {
+    launchDetached(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('${message.replace(/'/g, "''")}','${APP_TITLE}')`,
+      ],
+      log,
+    );
+  } catch {
+    // 提示失败不影响退出
+  }
+}
+
+async function main(): Promise<void> {
+  ensureDirs();
+
+  if (!await instance.acquire()) {
+    // 重复双击应唤回主窗口,而不是让用户误以为程序没有打开。
+    log.info('已有实例,已请求显示工具箱窗口');
+    process.exit(0);
+  }
+
+  // 旧 shutdown 命名空间原样保留，新模块只调度 tasks，避免升级后执行旧计划。
+  const store = new ConfigStore({ tasks: validateTasks }, { modules: { tasks: createDefaultTasksConfig() } });
+  config = store;
+  store.load();
+
+  const tasksModule = new TasksModule({
+    store: new RuntimeRepository({ database: paths.taskDatabasePath, history: paths.taskHistoryPath, cursors: paths.taskStatePath }),
+    execute: commands.execute, dataDir: paths.dataDir, logger: new Logger('tasks'),
+  });
+  registerModule(tasksModule);
+
+  desktop = new DesktopWindow({
+    getState: () => ({ tasks: tasksModule.getUiState(), configuration: store.snapshot() }),
+    onAction: async (message) => {
+      if (message.action === 'saveEntity' || message.action === 'validateEntity' || message.action === 'deleteEntity') {
+        store.checkRevision(message.revision);
+        const current = store.get<TasksConfig>('tasks') ?? createDefaultTasksConfig();
+        const next = message.action === 'deleteEntity' ? deleteEntity(current, message.edit) : editTasks(current, message.edit);
+        if (message.action === 'validateEntity') return '配置检查通过。';
+        store.saveModule('tasks', next, message.revision);
+        return '设置已保存';
+      }
+      if (message.action === 'saveJson') {
+        store.saveText(message.configText ?? '', message.revision);
+        return '配置已保存并应用。';
+      }
+      if (message.action === 'validateJson' || message.action === 'formatJson') {
+        const root = store.parse(message.configText ?? '');
+        return message.action === 'formatJson'
+          ? { message: '配置已格式化，保存后生效。', data: JSON.stringify(root, null, 2) }
+          : '配置检查通过。';
+      }
+      if (message.action === 'openConfig') {
+        launchDetached('notepad.exe', [paths.configPath], log);
+        return '已打开配置文件';
+      }
+      if (message.action === 'openData') {
+        launchDetached('explorer.exe', [paths.dataDir], log);
+        return '已打开配置目录';
+      }
+      if (message.action === 'openLogs') {
+        launchDetached('explorer.exe', [paths.logDir], log);
+        return '已打开日志文件夹';
+      }
+      if (message.action === 'quit') {
+        void quit();
+        return '正在退出';
+      }
+      if (message.action === 'getRun') return { message: '', data: await tasksModule.getRun(message.runId) };
+      if (message.action === 'runNow' || message.action === 'testRun' || message.action === 'previewRun') {
+        store.checkRevision(message.revision);
+        const result = await tasksModule.handleUiAction(message.action, message.planId);
+        return message.action === 'previewRun' ? { message: result, data: { planId: message.planId, revision: message.revision } } : result;
+      }
+      return tasksModule.handleUiAction(message.action, 'runId' in message ? message.runId : undefined);
+    },
+    onQuit: () => void quit(),
+  });
+  tray = new Tray({ appTitle: APP_TITLE, modules: listModules(),
+    onShowWindow: () => desktop?.show(), onQuit: () => void quit() });
+
+  const ctx: ModuleContext = {
+    config: store,
+    notify: (title, body) => notifier.notify(title, body),
+    logger: log,
+    tray: tray.forModule('__app__'), // 占位;initAll 会给每个模块发放绑定其 id 的独立接口
+    quit: () => void quit(),
+  };
+
+  // 未知异常后不能继续执行自动关机；走同一个清理入口，再以失败状态退出。
+  process.on('uncaughtException', err => { log.error('未捕获异常', err); void quit(1); });
+  process.on('unhandledRejection', reason => { log.error('未处理的 Promise 拒绝', reason); void quit(1); });
+  process.on('SIGINT', () => void quit());
+  process.on('SIGTERM', () => void quit());
+
+  const appTray = tray;
+  await initAll(ctx, (id) => appTray.forModule(id));
+  await tray.start();
+  await desktop.start();
+  // 初始化完整成功之后才开始执行定时任务，启动失败只释放资源。
+  await startAll();
+  log.info(`${APP_TITLE} 已启动,数据目录: ${paths.dataDir}`);
+}
+
+let quitting = false;
+async function quit(exitCode = 0): Promise<void> {
+  if (quitting) return;
+  quitting = true;
+  log.info('正在退出...');
+  try { config?.dispose(); }
+  catch (err) { log.warn('配置监听清理失败', err); }
+  await disposeAll();
+  await commands.dispose();
+  // 各资源的清理互不依赖，一个失败也不能阻止其余资源释放。
+  const results = await Promise.allSettled([notifier.dispose(), desktop?.stop(), tray?.stop()]);
+  for (const result of results) if (result.status === 'rejected') log.warn('程序资源清理失败', result.reason);
+  try { await instance.dispose(); } catch (err) { log.warn('单实例资源清理失败', err); }
+  process.exit(exitCode);
+}
+
+main().catch(async (err) => {
+  log.error('启动失败', err);
+  alertBox('WinTool 启动失败,详情见日志文件。');
+  await quit(1);
+});

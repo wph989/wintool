@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>WinTool · 官方 UI 参考与新稿对照</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;padding:30px;background:#eef1f5;color:#252b33;font:14px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif}main{max-width:1450px;margin:auto}h1{font-size:27px;margin:0 0 8px}p{margin:0;color:#66717e}a{color:#0066cc;text-decoration:none}.top{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:28px}.row{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:18px}figure{margin:0;background:white;padding:20px;border:1px solid #dce2e9;border-radius:9px}h2{font-size:17px;margin:0 0 6px}.image{display:flex;align-items:center;justify-content:center;margin-top:17px;height:440px;background:#17191d;border-radius:5px;overflow:hidden}.image img{max-width:100%;max-height:100%;object-fit:contain}figure p{font-size:12px}.note{padding:18px;background:white;border:1px solid #dce2e9;border-radius:9px;margin-bottom:22px;color:#475360}.note strong{color:#252b33}.source{display:flex;gap:20px;font-size:12px;margin-top:20px}@media(max-width:850px){body{padding:15px}.row{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}.image{height:auto;min-height:240px;padding:10px}.image img{max-height:none}}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="top"><div><h1>官方 UI 参考与 WinTool 新稿</h1><p>左侧为官方展示资料，右侧为当前设计稿。点击图片可查看原图。</p></div><a href="index.html#tasks">打开可交互新稿 →</a></div>
+    <div class="note"><strong>这轮调整的是工作区结构。</strong>搜索放入工具侧栏；工具入口使用图标块与简短说明；任务通过顶部选择器切换；配置占据主工作区，采用横向设置行。图形配置与 JSON 配置继续使用同一份演示数据。</div>
+    <div class="row">
+      <figure><h2>DevToys 官方：导航与工具入口</h2><p>左侧搜索、分组导航、选中标记，卡片采用图标加名称与说明。</p><a class="image" href="../ui-references/devtoys-home.png"><img src="../ui-references/devtoys-home.png" alt="DevToys 官网 Windows 工具首页展示图"></a></figure>
+      <figure><h2>WinTool 新稿：工具首页</h2><p>按相同层次组织搜索、工具分类与入口，仅展示现有的定时关机工具。</p><a class="image" href="home.png"><img src="home.png" alt="WinTool 新版工具首页布局稿"></a></figure>
+    </div>
+    <div class="row">
+      <figure><h2>PowerToys 官方：设置与时间选择</h2><p>每行左侧是名称和说明，右侧是控件；时间通过选择完成。</p><a class="image" href="../ui-references/powertoys-light-switch-detail.png"><img src="../ui-references/powertoys-light-switch-detail.png" alt="PowerToys Light Switch 官方设置与时间选择演示"></a></figure>
+      <figure><h2>WinTool 新稿：任务配置工作区</h2><p>重复规则、执行时间、日期统一为横向设置行，任务通过顶部选择器切换。</p><a class="image" href="graphical.png"><img src="graphical.png" alt="WinTool 新版全宽任务配置工作区"></a></figure>
+    </div>
+    <p>新稿为交互原型，尚未接入正式 exe。原型不会执行命令或写入真实配置。</p>
+    <div class="source"><a href="https://devtoys.app/">DevToys 官网</a><a href="https://learn.microsoft.com/en-us/windows/powertoys/light-switch">PowerToys 官方资料</a><a href="../UI-CONFIG-DESIGN.md">布局与双配置模式说明</a></div>
+  </main>
+</body>
+</html>
