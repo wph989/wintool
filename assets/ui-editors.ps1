@@ -12,24 +12,68 @@ function With-Loading([scriptblock]$body) {
 }
 function Dirty {
     if ($script:loading) { return }
+    Clear-FieldError
     Set-SaveState 'editing'; Feedback '有未保存的修改，切换页面会保留草稿。'; Update-PlanSummary; Update-Buttons
+}
+function Clear-FieldError {
+    if (-not $script:errorField) { return }
+    $script:errorField.ClearValue([Windows.Controls.Control]::BorderBrushProperty)
+    $script:errorField.ClearValue([Windows.Controls.Control]::ToolTipProperty)
+    $script:errorField=$null
+}
+function Show-FieldError($control,[string]$message) {
+    # 错误就近显示：红框、提示并在可滚动页面中把字段带入视野。
+    Clear-FieldError
+    if (-not $control) { return }
+    $script:errorField=$control
+    $control.BorderBrush=$script:window.Resources['Error']; $control.ToolTip=$message
+    [Windows.Controls.ToolTipService]::SetShowOnDisabled($control,$true)
+    [void]$control.Focus(); $control.BringIntoView()
+}
+function Find-VisualParent($source,[type]$type) {
+    # 模板内控件没有 x:Name，只能从点击源向上找到行或开关。
+    while ($source -and -not ($source -is $type)) {
+        if ($source -is [Windows.Media.Visual] -or $source -is [Windows.Media.Media3D.Visual3D]) { $source=[Windows.Media.VisualTreeHelper]::GetParent($source) }
+        else { return $null }
+    }
+    return $source
 }
 function Confirm-Discard {
     if ($script:pending -or $script:ownSave) { return $false }
     if (-not $script:dirty) { return $true }
     return [Windows.MessageBox]::Show($script:window,'放弃未保存的修改？','未保存的修改','YesNo','Warning') -eq 'Yes'
 }
+function Discard-CurrentDraft {
+    # 新建对象或显式放弃时只清当前对象；其他对象的草稿继续保留。
+    $script:drafts.Remove((Current-DraftKey))
+    $script:dirty=$false
+}
 function Page-Fields([int]$page) {
     switch ($page) {
-        0 { @('PlanName','TargetType','TargetPicker','InlineScript','InlineShell','InlineSkipTest','InlineCwd','InlineCodes','InlineDetails','ScheduleType','TaskTimePicker','TaskDate','RelativeValue','RelativeUnit','PlanEnabled','PlanTestMode','MissedPolicy','PlanStartEnabled','PlanStartTimePicker','PlanRetries','PlanRetrySeconds','PlanTimeout','PlanFailure','PlanAdvanced') + @(0..6 | ForEach-Object { "Week$_" }) }
+        0 { @('PlanName','TargetType','TargetPicker','InlineScript','InlineShell','InlineSkipTest','InlineCwd','InlineCodes','InlineDetails','ScheduleType','TaskTimePicker','TaskDate','RelativeValue','RelativeUnit','PlanEnabled','PlanModeActual','PlanModeDrill','MissedPolicy','PlanStartEnabled','PlanStartTimePicker','PlanRetries','PlanRetrySeconds','PlanTimeout','PlanFailure','PlanAdvanced') + @(0..6 | ForEach-Object { "Week$_" }) }
         1 { @('CommandName','CommandScript','CommandShell','CommandCwd','CommandCodes','CommandSkipTest') }
         2 { @('FlowName','FlowStartEnabled','FlowStartTimePicker','StepCommand','StepDelay','StepRetries','StepRetrySeconds','StepTimeout','StepFailure') }
         4 { @('JsonEditor') }
     }
 }
+function Draft-Key([int]$page,[string]$id,[string]$draftId) {
+    # 草稿按「页面 + 对象」保存：切换列表选择不再要求放弃正在编辑的内容。
+    if ($id) { return [string]$page + '/' + $id }
+    return [string]$page + '/new/' + $draftId
+}
+function Current-DraftKey { Draft-Key $script:page $script:editId $script:draftId }
+function Has-ObjectDraft([int]$page,[string]$id) {
+    if (-not $id) { return $false }
+    return $script:drafts.ContainsKey([string]$page + '/' + $id) -or $script:drafts.ContainsKey([string]$page + '/new/' + $id)
+}
+function Page-HasDraft([int]$page) {
+    foreach ($key in $script:drafts.Keys) { if (([string]$key -split '/')[0] -eq [string]$page) { return $true } }
+    return $false
+}
 function Store-Draft {
-    $script:pageSelections[$script:page] = $script:editId
-    if (-not $script:dirty) { $script:drafts.Remove($script:page); return }
+    $script:pageSelections[$script:page] = @{ id=$script:editId; draftId=$script:draftId }
+    $key = Current-DraftKey
+    if (-not $script:dirty) { $script:drafts.Remove($key); return }
     $fields = @{}
     foreach ($id in (Page-Fields $script:page)) {
         $control = $script:c[$id]
@@ -42,19 +86,11 @@ function Store-Draft {
             elseif ($control -is [Windows.Controls.Expander]) { $control.IsExpanded }
     }
     # 保存原始输入而非尝试构建配置，非法或尚未输完的值也能跨页面完整保留。
-    $script:drafts[$script:page] = New-Draft @{ fields=$fields; cfg=$script:cfg; token=$script:configToken; revision=$script:revision; id=$script:editId; draftId=$script:draftId
+    $script:drafts[$key] = New-Draft @{ fields=$fields; cfg=$script:cfg; token=$script:configToken; revision=$script:revision; id=$script:editId; draftId=$script:draftId
         steps=@($script:steps | ForEach-Object { Copy-Value $_ }); stepIndex=$script:stepIndex; stepDirty=$script:stepDirty
         inlineName=$script:inlineName; planCommandId=$script:planCommandId; scroll=$(if ($script:page -le 2) { $script:c[@('PlanScroll','CommandScroll','FlowScroll')[$script:page]].VerticalOffset } else { 0 }) }
 }
-function Restore-Page {
-    $draft = $script:drafts[$script:page]
-    if (-not $draft) {
-        $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''
-        $collection=Current-Collection; $id=$script:pageSelections[$script:page]
-        $item=if ($collection -and $id) { $script:cfg.$collection | Where-Object id -eq $id | Select-Object -First 1 } else { $null }
-        Load-Editor $item
-        return
-    }
+function Apply-Draft([string]$key,$draft) {
     $script:loading=$true
     $script:cfg=$draft.cfg; $script:configToken=$draft.token; $script:revision=$draft.revision
     $script:editId=$draft.id; $script:draftId=$draft.draftId; $script:inlineName=$draft.inlineName; $script:planCommandId=$draft.planCommandId
@@ -75,23 +111,39 @@ function Restore-Page {
         Refresh-Steps; $script:c.StepsGrid.SelectedIndex=$script:stepIndex; $script:c.StepEditor.IsEnabled=$script:stepIndex -ge 0
     }
     $script:stepDirty=$draft.stepDirty; $script:dirty=$true; $script:loading=$false
+    $script:pageSelections[$script:page]=@{ id=$script:editId; draftId=$script:draftId }
     Update-Schedule; Update-PlanSummary; Update-Buttons
     if ($script:page -le 2) { $script:c[@('PlanScroll','CommandScroll','FlowScroll')[$script:page]].ScrollToVerticalOffset($draft.scroll) }
     if (($script:state.config | ConvertTo-Json -Depth 80 -Compress) -ne $script:configToken) {
         $script:c.ConfigNotice.Visibility='Visible'; $script:c.ConfigNoticeText.Text='配置已在其他位置修改，当前草稿已保留；重新载入后可继续编辑。'
     }
-    Feedback '已恢复此页面的草稿。'
+    Feedback '已恢复此对象的草稿；可继续编辑，或从“更多操作”放弃草稿。'
+}
+function Restore-Page {
+    $selection=$script:pageSelections[$script:page]
+    if (-not $selection) {
+        $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''
+        Load-Editor
+        return
+    }
+    $key=Draft-Key $script:page $selection.id $selection.draftId
+    if ($script:drafts.ContainsKey($key)) { Apply-Draft $key $script:drafts[$key]; return }
+    $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''
+    $collection=Current-Collection
+    $item=if ($collection -and $selection.id) { $script:cfg.$collection | Where-Object id -eq $selection.id | Select-Object -First 1 } else { $null }
+    Load-Editor $item
 }
 function Read-Number([string]$id,[int]$minimum = 0,[int]$maximum = 2147483) {
     $number = 0
     if (-not [int]::TryParse($script:c[$id].Text.Trim(),[ref]$number) -or $number -lt $minimum -or $number -gt $maximum) {
-        $script:c[$id].BorderBrush = $script:window.Resources['Error']; [void]$script:c[$id].Focus()
         $labels=@{RelativeValue='等待时长';PlanRetries='最大重试次数';StepRetries='最大重试次数'
             PlanRetrySeconds='重试间隔';StepRetrySeconds='重试间隔';PlanTimeout='超时时间';StepTimeout='超时时间';StepDelay='步骤间隔'}
         $label=if ($labels.ContainsKey($id)) { $labels[$id] } else { $id }
-        throw "$label 请填写 $minimum ～ $maximum 的整数。"
+        $message="$label 请填写 $minimum ～ $maximum 的整数。"
+        Show-FieldError $script:c[$id] $message
+        throw $message
     }
-    $script:c[$id].BorderBrush = $script:window.Resources['Hairline']
+    if ($script:errorField -eq $script:c[$id]) { Clear-FieldError }
     return $number
 }
 function Set-Clock([string]$prefix,[string]$text) {
@@ -172,17 +224,52 @@ function Action-Label {
     if ($script:c.TargetPicker.SelectedItem) { return [string]$script:c.TargetPicker.SelectedItem.Content }
     return '选择执行内容'
 }
+function Get-PlanMode {
+    if ($script:c.PlanModeActual.IsChecked) { return 'actual' }
+    if ($script:c.PlanModeDrill.IsChecked) { return 'drill' }
+    return ''
+}
+function Set-PlanMode([string]$mode) {
+    # 同一组单选在草稿恢复时可能相互取消，统一通过此入口赋值。
+    $script:c.PlanModeActual.IsChecked = $mode -eq 'actual'
+    $script:c.PlanModeDrill.IsChecked = $mode -eq 'drill'
+}
+function Plan-Commands {
+    # 返回当前任务真正会执行到的命令，用于说明哪些步骤会被演练模拟。
+    if ($script:c.TargetType.SelectedIndex -eq 1) {
+        $flow=$script:cfg.flows | Where-Object id -eq ([string]$script:c.TargetPicker.SelectedValue) | Select-Object -First 1
+        if (-not $flow) { return @() }
+        return @($flow.steps | ForEach-Object { $id=$_.commandId; $script:cfg.commands | Where-Object id -eq $id | Select-Object -First 1 } | Where-Object { $_ })
+    }
+    if ($script:c.TargetType.SelectedIndex -eq 0) {
+        $command=$script:cfg.commands | Where-Object id -eq ([string]$script:c.TargetPicker.SelectedValue) | Select-Object -First 1
+        return @(if ($command) { $command })
+    }
+    return @([PSCustomObject]@{ name=$(if ($script:inlineName) { $script:inlineName } else { '当前命令' }); script=$script:c.InlineScript.Text; skipOnTest=[bool]$script:c.InlineSkipTest.IsChecked })
+}
+function Plan-Hint([string]$mode) {
+    $commands=@(Plan-Commands)
+    if ($mode -eq 'actual') {
+        $shutdown=@($commands | Where-Object { $_.script -match '(?i)shutdown(?:\.exe)?\s+/[sr]' })
+        if ($shutdown.Count) { return '实际执行：到点会真正运行；关机或重启会开始 60 秒系统倒计时，可在顶部“取消系统关机”撤回。' }
+        return '实际执行：到达设定时间后会真正运行所选命令或流程。'
+    }
+    if ($mode -eq 'drill') {
+        $skipped=@($commands | Where-Object { $_.skipOnTest } | ForEach-Object name | Select-Object -Unique)
+        if ($skipped.Count) { return '演练：到点不会执行 ' + ($skipped -join '、') + '，只会记录模拟成功；其余命令仍会真实运行。' }
+        return '演练：当前内容没有标记“演练时跳过”的命令，到点仍会真实运行；需要模拟成功请在命令中勾选该标记。'
+    }
+    return '请先选择执行方式：实际执行会真正运行命令；演练只记录模拟成功，跳过已标记的命令。'
+}
 function Update-PlanSummary {
     if ($script:page -ne 0 -or $script:loading) { return }
     $action = Action-Label
+    $mode = Get-PlanMode
     $script:c.PlanHeading.Text = if ($script:c.PlanName.Text.Trim()) { $script:c.PlanName.Text.Trim() } elseif ($script:editId) { $action } else { '新建任务' }
-    $script:c.PlanSummary.Text = (Schedule-Label) + ' · ' + $action + ' · ' + $(if ($script:c.PlanTestMode.IsChecked) { '测试模式' } else { '实际执行' })
+    $script:c.PlanSummary.Text = (Schedule-Label) + ' · ' + $action + ' · ' + $(switch ($mode) { 'actual' { '实际执行' } 'drill' { '演练' } default { '未选择执行方式' } })
     if (-not $script:c.PlanEnabled.IsChecked) { $script:c.PlanSummary.Text += ' · 已停用' }
-    $script:c.PlanModeHint.Text = if ($script:c.PlanTestMode.IsChecked) {
-        if ($script:c.TargetType.SelectedIndex -eq 2 -and $script:c.InlineSkipTest.IsChecked) { '测试模式：当前命令将跳过，记录为模拟成功。' }
-        else { '测试模式：真实执行普通命令，勾选“测试时跳过”的命令将模拟成功。' }
-    } else { '实际执行：到达设定时间后，运行所选命令或流程。' }
-    $script:c.PlanModeHint.Foreground=$script:window.Resources[$(if ($script:c.PlanTestMode.IsChecked) { 'Muted' } else { 'Warning' })]
+    $script:c.PlanModeHint.Text = Plan-Hint $mode
+    $script:c.PlanModeHint.Foreground=$script:window.Resources[$(if ($mode -eq 'actual' -or -not $mode) { 'Warning' } else { 'Muted' })]
     Update-ActionChoice
     $id = [string]$script:c.TargetPicker.SelectedValue
     $script:c.TargetDescription.Text = if ($script:c.TargetType.SelectedIndex -eq 1) {
@@ -223,7 +310,17 @@ function Update-ActionChoice {
 }
 function Refresh-Plans {
     $query=$script:c.PlanSearch.Text.Trim()
-    $items=@($script:state.plans | Where-Object { -not $query -or (($_.name + ' ' + $_.displayTarget + ' ' + $_.displayType).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0) })
+    # 已启用且未过期的任务按最近一次执行时间升序；停用、过期任务排在后面。
+    $ordered=@($script:state.plans | Where-Object { -not $query -or (($_.name + ' ' + $_.displayTarget + ' ' + $_.displayType).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0) } |
+        Sort-Object @{Expression={ if ($_.enabled -and $_.displayEnabled -ne '已过期') { 0 } else { 1 } }},
+            @{Expression={ if ($_.nextAt -gt 0) { [long]$_.nextAt } else { [long]::MaxValue } }}, @{Expression={ $_.name }})
+    # 在副本上补充显示字段：状态行末尾标记当前对象是否有未保存草稿。
+    $items=@($ordered | ForEach-Object {
+        $item=Copy-Value $_
+        $line=(@($item.displayNext,$item.displayMode,$item.displayResult) | Where-Object { $_ }) -join ' · '
+        Set-Property $item 'displayLine' ($line + $(if (Has-ObjectDraft 0 $item.id) { ' · 草稿' } else { '' }))
+        $item
+    })
     $token=$items | ConvertTo-Json -Depth 80 -Compress
     if ($token -ne $script:plansToken) {
         $wasLoading=$script:loading; $script:loading=$true
@@ -250,28 +347,42 @@ function Set-Choices([string]$id,$items,[string]$selected = '') {
 function Refresh-Lists {
     $script:loading = $true
     Refresh-Plans
-    $script:c.CommandsGrid.ItemsSource = @($script:cfg.commands)
-    $script:c.FlowsGrid.ItemsSource = @($script:cfg.flows)
+    $script:c.CommandsGrid.ItemsSource = @($script:cfg.commands | ForEach-Object {
+        $item=Copy-Value $_; Set-Property $item 'displaySubline' (([string]$item.shell) + $(if (Has-ObjectDraft 1 $item.id) { ' · 草稿' } else { '' })); $item })
+    $script:c.FlowsGrid.ItemsSource = @($script:cfg.flows | ForEach-Object {
+        $item=Copy-Value $_; Set-Property $item 'displayName' (([string]$item.name) + $(if (Has-ObjectDraft 2 $item.id) { ' · 草稿' } else { '' })); $item })
     Set-Choices 'StepCommand' @($script:cfg.commands)
     $script:c.CommandsGrid.SelectedItem=$script:c.CommandsGrid.Items | Where-Object id -eq $script:editId | Select-Object -First 1
     $script:c.FlowsGrid.SelectedItem=$script:c.FlowsGrid.Items | Where-Object id -eq $script:editId | Select-Object -First 1
     $script:loading = $false
 }
-function Load-Editor($item = $null) {
+function Load-Editor($item = $null,[switch]$DiscardDraft) {
+    $targetId = if ($item) { [string]$item.id } else { '' }
+    $targetDraftId = if ($item) { $targetId } else { [Guid]::NewGuid().ToString('N') }
+    $key = Draft-Key $script:page $targetId $targetDraftId
+    if ($DiscardDraft) {
+        # 保存或显式放弃后清掉该对象的草稿；新建对象按「page/new/ID」存放。
+        $script:drafts.Remove($key)
+        if ($targetId) { $script:drafts.Remove((Draft-Key $script:page '' $targetId)) }
+    } elseif ($script:drafts.ContainsKey($key)) {
+        # 切回同一对象时直接恢复草稿，不重建表单。
+        Apply-Draft $key $script:drafts[$key]
+        return
+    }
     $script:loading = $true; $script:dirty = $false; $script:stepDirty = $false
     $token = $script:state.config | ConvertTo-Json -Depth 80 -Compress
     if ($token -ne $script:configToken) {
         # 放弃冲突草稿后按 ID 重新取最新对象，防止旧配置搭配新版本号覆盖外部修改。
         $id = if ($item) { [string]$item.id } else { '' }
         $script:cfg = $script:state.config; $script:configToken = $token
-        Refresh-Lists; $script:loading = $true
         $collection = Current-Collection
         $item = if ($collection -and $id) { $script:cfg.$collection | Where-Object id -eq $id | Select-Object -First 1 } else { $null }
     }
+    # 列表重绑会带上「草稿」标记；必须在设置选中项之前完成。
+    Refresh-Lists; $script:loading = $true
     $script:revision = $script:configuration.revision
     $script:editId = if ($item) { [string]$item.id } else { '' }
-    $script:draftId = if ($item) { [string]$item.id } else { [Guid]::NewGuid().ToString('N') }
-    $script:drafts.Remove($script:page)
+    $script:draftId = if ($item) { [string]$item.id } else { $targetDraftId }
     switch ($script:page) {
         0 {
             $script:c.PlanName.Text = if ($item) { $item.name } else { '' }
@@ -295,7 +406,8 @@ function Load-Editor($item = $null) {
             $script:c.TaskTimePicker.Tag=[bool]$item; $script:c.TaskDate.Tag=[bool]($item -and $item.type -eq 'once')
             $script:c.RelativeValue.Text = '10'; $script:c.RelativeUnit.SelectedIndex=0; Update-DurationDisplay $script:c.RelativeValue
             $script:c.PlanEnabled.IsChecked = if ($item) { $item.enabled } else { $true }
-            $script:c.PlanTestMode.IsChecked = -not $item -or $item.testMode -ne $false
+            # 新任务不预选执行方式；旧配置省略 testMode 时沿用原语义（演练）。
+            Set-PlanMode $(if (-not $item) { '' } elseif ($item.testMode -eq $false) { 'actual' } else { 'drill' })
             $script:c.MissedPolicy.SelectedIndex = if ($item -and $item.missed -eq 'once') { 1 } else { 0 }
             $script:c.PlanStartEnabled.IsChecked=[bool]$item.startTime; Set-Clock 'PlanStart' ([string]$item.startTime)
             $script:c.PlanStartTimePicker.Tag=[bool]$item.startTime
@@ -335,6 +447,7 @@ function Load-Editor($item = $null) {
         }
         4 { $script:c.JsonEditor.Text = $script:configuration.text }
     }
+    $script:pageSelections[$script:page] = @{ id=$script:editId; draftId=$script:draftId }
     $script:loading = $false
     Update-PlanSummary; Update-Buttons
 }
@@ -362,7 +475,7 @@ function Load-Step {
     $script:stepDirty = $false; $script:loading = $wasLoading
 }
 function Apply-Step {
-    if (-not $script:c.StepCommand.SelectedValue) { throw '请先在命令库保存命令，再选择流程步骤。' }
+    if (-not $script:c.StepCommand.SelectedValue) { Show-FieldError $script:c.StepCommand '请先在命令库保存命令，再选择流程步骤。'; throw '请先在命令库保存命令，再选择流程步骤。' }
     $step = [PSCustomObject]@{ commandId=[string]$script:c.StepCommand.SelectedValue; delaySec=(Read-Number 'StepDelay'); maxRetries=(Read-Number 'StepRetries' 0 100)
         retryIntervalSec=(Read-Number 'StepRetrySeconds' 1); timeoutSec=(Read-Number 'StepTimeout'); onFailure=$(if ($script:c.StepFailure.SelectedIndex -eq 1) { 'continue' } else { 'stop' }) }
     if ($script:stepIndex -ge 0 -and $script:stepIndex -lt $script:steps.Count) {
@@ -374,23 +487,26 @@ function Apply-Step {
 function Current-Collection {
     switch ($script:page) { 0 { 'plans' }; 1 { 'commands' }; 2 { 'flows' }; default { '' } }
 }
-function Build-Edit {
+function Build-Edit([string]$runMode = '') {
     $kind=@('plan','command','flow')[$script:page]
     $edit=@{kind=$kind;id=$script:draftId}
     switch ($script:page) {
         0 {
             $index=$script:c.ScheduleType.SelectedIndex
+            # 运行按钮本身就是执行方式，无需先选任务模式；保存仍要求显式选择。
+            $mode=if ($runMode) { $runMode } else { Get-PlanMode }
+            if (-not $mode) { Show-FieldError $script:c.PlanModeActual '请选择执行方式：实际执行，或演练（跳过标记命令）。'; throw '请选择执行方式：实际执行，或演练（跳过标记命令）。' }
             $schedule=@{kind=@('daily','once','relative','weekly','today')[$index];time=(Read-Clock)}
             if ($index -eq 2) { $schedule.seconds=[long](Read-Number 'RelativeValue' 1) * @(60,3600,1)[$script:c.RelativeUnit.SelectedIndex] }
-            if ($index -eq 1) { if (-not $script:c.TaskDate.SelectedDate) { throw '请选择执行日期。' }; $schedule.date=$script:c.TaskDate.SelectedDate.ToString('yyyy-MM-dd') }
+            if ($index -eq 1) { if (-not $script:c.TaskDate.SelectedDate) { Show-FieldError $script:c.TaskDate '请选择执行日期。'; throw '请选择执行日期。' }; $schedule.date=$script:c.TaskDate.SelectedDate.ToString('yyyy-MM-dd') }
             if ($index -eq 3) { $schedule.weekdays=@(0..6 | Where-Object { $script:c["Week$_"].IsChecked }) }
             $edit.schedule=$schedule
             $values=@{name=$script:c.PlanName.Text.Trim();targetType=$(if ($script:c.TargetType.SelectedIndex -eq 1) { 'flow' } else { 'command' });targetId=[string]$script:c.TargetPicker.SelectedValue
-                enabled=[bool]$script:c.PlanEnabled.IsChecked;testMode=[bool]$script:c.PlanTestMode.IsChecked;inlineCommand=$null;startTime=$null
+                enabled=[bool]$script:c.PlanEnabled.IsChecked;testMode=$mode -eq 'drill';inlineCommand=$null;startTime=$null
                 missed=$(if ($script:c.MissedPolicy.SelectedIndex -eq 1) { 'once' } else { 'skip' })}
             if ($script:c.TargetType.SelectedIndex -eq 2) {
-                if (-not $script:c.InlineScript.Text.Trim()) { [void]$script:c.InlineScript.Focus(); throw '请输入要执行的命令，或点击关机、重启预设。' }
-                if ($script:c.InlineCodes.Text -notmatch '^\s*\d+(\s*,\s*\d+)*\s*$') { throw '成功退出码请填写非负整数，用英文逗号分隔。' }
+                if (-not $script:c.InlineScript.Text.Trim()) { Show-FieldError $script:c.InlineScript '请输入要执行的命令，或点击关机、重启预设。'; throw '请输入要执行的命令，或点击关机、重启预设。' }
+                if ($script:c.InlineCodes.Text -notmatch '^\s*\d+(\s*,\s*\d+)*\s*$') { Show-FieldError $script:c.InlineCodes '成功退出码请填写非负整数，用英文逗号分隔。'; throw '成功退出码请填写非负整数，用英文逗号分隔。' }
                 $edit.inlineCommand=@{id=$script:planCommandId;values=@{name=$script:inlineName;script=$script:c.InlineScript.Text;shell=$(if ($script:c.InlineShell.SelectedIndex -eq 1) { 'powershell' } else { 'cmd' })
                     cwd=$(if ($script:c.InlineCwd.Text.Trim()) { $script:c.InlineCwd.Text.Trim() } else { $null });skipOnTest=[bool]$script:c.InlineSkipTest.IsChecked;successExitCodes=@($script:c.InlineCodes.Text -split ',' | ForEach-Object { [int]$_.Trim() } | Select-Object -Unique)}}
             }
@@ -400,7 +516,7 @@ function Build-Edit {
             }
         }
         1 {
-            if ($script:c.CommandCodes.Text -notmatch '^\s*\d+(\s*,\s*\d+)*\s*$') { throw '成功退出码请填写非负整数，用英文逗号分隔。' }
+            if ($script:c.CommandCodes.Text -notmatch '^\s*\d+(\s*,\s*\d+)*\s*$') { Show-FieldError $script:c.CommandCodes '成功退出码请填写非负整数，用英文逗号分隔。'; throw '成功退出码请填写非负整数，用英文逗号分隔。' }
             $values=@{name=$script:c.CommandName.Text.Trim();script=$script:c.CommandScript.Text;shell=$(if ($script:c.CommandShell.SelectedIndex -eq 1) { 'powershell' } else { 'cmd' })
                 cwd=$(if ($script:c.CommandCwd.Text.Trim()) { $script:c.CommandCwd.Text.Trim() } else { $null });skipOnTest=[bool]$script:c.CommandSkipTest.IsChecked;successExitCodes=@($script:c.CommandCodes.Text -split ',' | ForEach-Object { [int]$_.Trim() } | Select-Object -Unique)}
         }
@@ -413,8 +529,34 @@ function Build-Edit {
     $edit.values=$values
     return $edit
 }
+function Get-SelectedPlan {
+    $row=$script:c.PlansGrid.SelectedItem
+    if (-not $row) { return $null }
+    return $script:state.plans | Where-Object id -eq $row.id | Select-Object -First 1
+}
+function Toggle-PlanEnabled($plan) {
+    if (-not $plan -or $script:planTogglePending -or $script:pending -or $script:ownSave) { return }
+    # 正在编辑的就是这个任务：直接切换表单里的“保存后启用”，随任务一起保存。
+    if ($script:page -eq 0 -and $script:editId -eq $plan.id -and $script:dirty) {
+        $script:c.PlanEnabled.IsChecked = -not [bool]$script:c.PlanEnabled.IsChecked
+        Dirty; Feedback '已修改“保存后启用”；保存任务后生效。'
+        return
+    }
+    if ($script:dirty) { Store-Draft }
+    $script:planTogglePending=$true
+    $script:rebaseBaseToken=$script:configToken; $script:rebaseOnState=$true
+    Send-Action 'setPlanEnabled' $null '' '' $script:revision @{planId=$plan.id; enabled=(-not $plan.enabled)}
+    Feedback $(if ($plan.enabled) { '正在停用任务…' } else { '正在启用任务…' })
+}
+function New-Current {
+    # 与页签对应的“新建”按钮共用同一路径，快捷键不会绕过确认或草稿清理。
+    if ($script:page -gt 2) { return }
+    $id=@('NewPlanButton','NewCommandButton','NewFlowButton')[$script:page]
+    if ($id -and $script:c[$id]) { $script:c[$id].RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Button]::ClickEvent))) }
+}
 function Save-Current {
     try {
+        Clear-FieldError
         $script:saveBaseToken=$script:configToken
         if ($script:page -eq 4) { Send-Action 'saveJson' $null '' $script:c.JsonEditor.Text }
         else { Send-Action 'saveEntity' (Build-Edit) }
@@ -428,23 +570,27 @@ function Update-Buttons {
     $script:c.WorkspaceTabs.IsEnabled = -not $saving
     $script:c.ReloadButton.IsEnabled = $script:c.CheckButton.IsEnabled = -not $saving
     $script:c.PauseButton.IsEnabled = -not $saving -and -not $script:pausePending
-    $script:c.SaveButton.Content = if ($saving) { '正在保存…' } elseif ($page -eq 0) { if ($script:editId) { '保存任务' } else { '创建任务' } } else { @('','保存命令','保存流程','保存','保存并应用')[$page] }
+    $script:c.SaveButton.Content = if ($saving) { '正在保存…' } elseif ($page -eq 0) { if ($script:editId) { '保存任务(_S)' } else { '创建任务(_S)' } } else { @('','保存命令(_S)','保存流程(_S)','保存(_S)','保存并应用(_S)')[$page] }
     $script:c.SaveButton.Visibility = if ($page -eq 3) { 'Collapsed' } else { 'Visible' }
     $script:c.DeleteButton.Visibility = if ($page -le 2) { 'Visible' } else { 'Collapsed' }
     $script:c.CheckButton.Visibility = if ($page -eq 3) { 'Collapsed' } else { 'Visible' }
-    $script:c.TestButton.Visibility = $script:c.RunButton.Visibility = if ($page -eq 0) { 'Visible' } else { 'Collapsed' }
+    $script:c.TestButton.Visibility = $script:c.RunButton.Visibility = if ($page -le 2) { 'Visible' } else { 'Collapsed' }
     $script:c.ResultsButton.Visibility = if ($page -eq 0) { 'Visible' } else { 'Collapsed' }
     $script:c.MoreButton.IsEnabled = -not $saving
     $script:c.SaveState.Text = if ($saving) { '正在保存…' } elseif ($script:dirty) { '有未保存的修改' } elseif ($page -eq 3) { '运行记录自动更新' } elseif ($script:editId -or $page -eq 4) { '已保存' } else { '尚未创建' }
     $script:c.SaveState.Foreground=$script:window.Resources[$(if ($script:dirty -or $saving) { 'Action' } else { 'Muted' })]
     $script:c.SaveButton.IsEnabled = -not $saving -and -not $script:pausePending
     $script:c.DeleteButton.IsEnabled = [bool]$script:editId -and -not $saving -and -not $script:pausePending
-    $currentPlan=$script:cfg.plans | Where-Object id -eq $script:editId | Select-Object -First 1
-    $expired=$currentPlan.sameDayOnly -and [DateTime]::Parse($currentPlan.at).Date -lt [DateTime]::Today
-    $script:c.TestButton.IsEnabled = $script:c.RunButton.IsEnabled = [bool]$script:editId -and -not $script:dirty -and -not $saving -and -not $script:pausePending -and -not $expired -and -not $script:state.storageError
-    $reason=if ($script:state.storageError) { '运行存储不可用：' + $script:state.storageError } elseif ($saving) { '保存完成后可运行' } elseif ($expired) { '当天一次任务已过期，请新建任务重新安排' } elseif (-not $script:editId) { '先创建任务，再测试或立即执行' } elseif ($script:dirty) { '先保存修改，再测试或立即执行' } elseif ($script:pausePending) { '正在更新计划状态，请稍候' } else { '' }
-    $script:c.TestButton.ToolTip=if ($reason) { $reason } else { '以测试模式执行；未标记跳过的命令仍会真实运行' }
-    $script:c.RunButton.ToolTip=if ($reason) { $reason } else { '按任务模式立即执行，执行前显示确认摘要' }
+    $storageBlocked=[bool]$script:state.storageError
+    # 任务页可直接运行当前草稿；命令库和流程页运行已保存内容，修改后先保存再运行。
+    if ($page -eq 0) {
+        $script:c.TestButton.IsEnabled = $script:c.RunButton.IsEnabled = -not $saving -and -not $script:pausePending -and -not $storageBlocked
+    } else {
+        $script:c.TestButton.IsEnabled = $script:c.RunButton.IsEnabled = [bool]$script:editId -and -not $script:dirty -and -not $saving -and -not $script:pausePending -and -not $storageBlocked
+    }
+    $reason=if ($storageBlocked) { '运行存储不可用：' + $script:state.storageError } elseif ($saving) { '保存完成后可运行' } elseif ($script:pausePending) { '正在更新计划状态，请稍候' } elseif ($page -ne 0 -and -not $script:editId) { '先创建并保存，再直接运行' } elseif ($page -ne 0 -and $script:dirty) { '先保存修改，再直接运行' } else { '' }
+    $script:c.TestButton.ToolTip=if ($reason) { $reason } elseif ($page -eq 0) { '用当前草稿做一次演练（Ctrl+Shift+Enter）：标记“演练时跳过”的命令只记录模拟成功，其余命令仍会真实运行' } else { '演练运行当前命令或流程（Ctrl+Shift+Enter）：跳过标记的命令只记录模拟成功' }
+    $script:c.RunButton.ToolTip=if ($reason) { $reason } elseif ($page -eq 0) { '用当前草稿立即实际运行（Ctrl+Enter），确认摘要后才开始' } else { '立即实际运行当前命令或流程（Ctrl+Enter），确认摘要后才开始' }
     [Windows.Controls.ToolTipService]::SetShowOnDisabled($script:c.TestButton,$true)
     [Windows.Controls.ToolTipService]::SetShowOnDisabled($script:c.RunButton,$true)
     $hasResult=@($script:state.runs | Where-Object { $_.planId -eq $script:editId }).Count -gt 0
@@ -459,9 +605,10 @@ function Update-Buttons {
     $script:c.PauseButton.Content=if ($script:pausePending) { '正在更新…' } elseif ($paused) { '恢复计划' } else { '暂停计划' }
     foreach ($index in @(0,1,2,4)) {
         $name=@('PlansTab','CommandsTab','FlowsTab','HistoryTab','JsonTab')[$index]
-        $hasDraft=($index -eq $page -and $script:dirty) -or ($index -ne $page -and $script:drafts.ContainsKey($index))
+        $hasDraft=($index -eq $page -and $script:dirty) -or (Page-HasDraft $index)
         $script:c[$name].Header=@('任务','命令库','执行流程','运行历史','JSON 配置')[$index] + $(if ($hasDraft) { ' · 草稿' } else { '' })
     }
+    $script:c.DiscardDraftButton.IsEnabled = $script:drafts.ContainsKey((Current-DraftKey)) -and -not $saving
 }
 function Update-History {
     foreach ($id in @($script:runDetails.Keys)) {
@@ -486,7 +633,7 @@ function Show-Run {
         return
     }
     $run=$detail
-    $statusLabels = @{ waiting='等待中'; queued='排队中'; running='执行中'; retrying='等待重试'; succeeded='成功'; failed='失败'; simulated='测试跳过，模拟成功'; canceled='已取消'; interrupted='已中断'; skipped='前置步骤失败，未执行' }
+    $statusLabels = @{ waiting='等待中'; queued='排队中'; running='执行中'; retrying='等待重试'; succeeded='成功'; failed='失败'; simulated='演练跳过，模拟成功'; canceled='已取消'; interrupted='已中断'; skipped='前置步骤失败，未执行' }
     $lines = @("名称：$($run.name)","模式：$($run.displayMode)","状态：$($run.displayStatus)","计划时间：$([DateTimeOffset]::FromUnixTimeMilliseconds($run.plannedAt).LocalDateTime)","说明：$($run.message)")
     $index = 0
     foreach ($step in $run.steps) {
@@ -521,8 +668,9 @@ function Update-State($state) {
         # 自己暂停/恢复只修改全局开关时直接推进基底，避免为保存正在输入的任务而丢弃草稿。
         if ($script:page -ne 4 -and ($withoutPause | ConvertTo-Json -Depth 80 -Compress) -eq $script:pauseBaseToken -and $script:configToken -eq $script:pauseBaseToken) {
             $script:cfg=$script:state.config; $script:configToken=$token; $script:revision=$script:configuration.revision
-            foreach ($draftPage in @($script:drafts.Keys)) {
-                $draft=$script:drafts[$draftPage]
+            foreach ($draftKey in @($script:drafts.Keys)) {
+                $draft=$script:drafts[$draftKey]
+                $draftPage=[int](([string]$draftKey -split '/')[0])
                 if ($draftPage -ne 4 -and $draft.token -eq $script:pauseBaseToken) { $draft.cfg=$script:cfg; $draft.token=$token; $draft.revision=$script:revision }
             }
         }
@@ -530,6 +678,19 @@ function Update-State($state) {
     }
     if ($script:ownSave) {
         Rebase-Drafts $script:drafts $script:saveBaseToken $script:state.config $token $script:configuration.revision
+    }
+    if ($script:rebaseOnState -and $token -ne $script:configToken) {
+        # 列表内启停只改一个布尔值：其他对象的草稿可安全推进，当前表单无需重载。
+        Rebase-Drafts $script:drafts $script:rebaseBaseToken $script:state.config $token $script:configuration.revision
+        $currentKey=if ($script:page -in @(0,1,2,4)) { Current-DraftKey } else { '' }
+        $current=if ($currentKey) { $script:drafts[$currentKey] } else { $null }
+        if ($script:page -ne 4 -and (-not $current -or $current.token -eq $token)) {
+            $script:cfg=$script:state.config; $script:configToken=$token; $script:revision=$script:configuration.revision
+            Refresh-Plans
+        } else {
+            $script:c.ConfigNotice.Visibility='Visible'; $script:c.ConfigNoticeText.Text='配置已在其他位置修改，当前草稿已保留；重新载入后可继续编辑。'
+        }
+        $script:rebaseOnState=$false
     }
 
     # JSON 包含根字段和其他模块，必须按完整配置版本同步文本，不能只比较 tasks。
@@ -542,7 +703,7 @@ function Update-State($state) {
             Refresh-Lists
             $collection = Current-Collection
             $item = if ($collection -and $id) { $script:cfg.$collection | Where-Object id -eq $id | Select-Object -First 1 } else { $null }
-            Load-Editor $item; Set-SaveState 'saved'
+            Load-Editor $item -DiscardDraft:([bool]$script:ownSave); Set-SaveState 'saved'
         }
     }
     if ($script:page -ne 4 -and -not $script:dirty -and $token -eq $script:configToken) { $script:revision=$script:configuration.revision }

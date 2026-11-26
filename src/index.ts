@@ -73,6 +73,32 @@ async function main(): Promise<void> {
         store.saveModule('tasks', next, message.revision);
         return '设置已保存';
       }
+      if (message.action === 'previewDraft' || message.action === 'runDraft') {
+        // 草稿运行不写配置，但仍绑定当前版本，外部修改后拒绝执行界面未确认的内容。
+        store.checkRevision(message.revision);
+        if (message.action === 'previewDraft') {
+          const messageText = tasksModule.previewDraft(message.edit, message.mode);
+          return { message: messageText, data: { token: message.edit.id, revision: message.revision } };
+        }
+        return tasksModule.runDraft(message.edit, message.mode);
+      }
+      if (message.action === 'previewDirect' || message.action === 'runDirect') {
+        store.checkRevision(message.revision);
+        if (message.action === 'previewDirect') {
+          const messageText = tasksModule.previewDirect(message.targetType, message.targetId, message.mode);
+          return { message: messageText, data: { token: `${message.targetType}:${message.targetId}`, revision: message.revision } };
+        }
+        return tasksModule.runDirect(message.targetType, message.targetId, message.mode);
+      }
+      if (message.action === 'setPlanEnabled') {
+        // 列表内开关只改启用状态，不覆盖当前页面草稿中的其他字段。
+        store.checkRevision(message.revision);
+        const current = store.get<TasksConfig>('tasks') ?? createDefaultTasksConfig();
+        if (!current.plans.some(plan => plan.id === message.planId)) throw new Error('任务不存在，请重新载入。');
+        const next = { ...current, plans: current.plans.map(plan => plan.id === message.planId ? { ...plan, enabled: message.enabled } : plan) };
+        store.saveModule('tasks', next, message.revision);
+        return message.enabled ? '任务已启用。' : '任务已停用。';
+      }
       if (message.action === 'saveJson') {
         store.saveText(message.configText ?? '', message.revision);
         return '配置已保存并应用。';

@@ -7,10 +7,11 @@ import type { RuntimeStore } from './repository';
 import { ScheduleObserver } from './scheduler';
 import { FlowRunner } from './runner';
 import { presentTasks, presentRun, labels } from './presentation';
-import { createDefaultTasksConfig, isActive, type TasksConfig, type Plan, type RunRecord, type RunSummary, type Step } from './types';
+import { createDefaultTasksConfig, isActive, type ExecutionMode, type TasksConfig, type Plan, type RunRecord, type RunSummary, type Step } from './types';
 import { isExpired } from './time';
 import { validateTasks } from './validation';
 import { finishRun } from './run-state';
+import { editTasks, type EntityEdit } from './editor';
 
 export interface EngineOptions {
   config: ConfigStore;
@@ -74,7 +75,7 @@ export class TaskEngine {
     if (!this.ready || this.disposed) return;
     for (const due of this.scheduler.observe(this.cfg, this.cursors, this.pending, this.clock.wall())) {
       const key = `${due.plan.id}:${due.at}`; this.pending.add(key);
-      const record = this.snapshot(due.plan, due.at, due.plan.testMode !== false);
+      const record = this.snapshot(this.cfg, due.plan, due.at, due.plan.testMode !== false);
       if (due.skip) finishRun(record, 'skipped', this.clock.wall(), '错过计划时间，按配置跳过');
       void this.enqueue(record, { planId: due.plan.id, at: due.at }).catch(error => {
         if (!this.disposed) this.options.logger.error('启动计划失败', error);
@@ -90,12 +91,12 @@ export class TaskEngine {
   private emit(): void { for (const listener of this.listeners) { try { listener(); } catch (error) { this.options.logger.warn('展示状态更新失败', error); } } }
   onChange(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
 
-  private snapshot(plan: Plan, plannedAt: number, testMode: boolean): RunRecord {
-    const flow = this.cfg.flows.find(item => item.id === plan.targetId);
+  private snapshot(config: TasksConfig, plan: Plan, plannedAt: number, testMode: boolean, planId: string | undefined = plan.id): RunRecord {
+    const flow = config.flows.find(item => item.id === plan.targetId);
     const steps: Step[] = plan.targetType === 'flow' ? flow!.steps : [{ ...plan.step, commandId: plan.targetId }];
-    return { id: randomUUID(), planId: plan.id, name: plan.name, targetKey: `${plan.targetType}:${plan.targetId}`, plannedAt,
+    return { id: randomUUID(), planId, name: plan.name, targetKey: `${plan.targetType}:${plan.targetId}`, plannedAt,
       createdAt: this.clock.wall(), testMode, status: 'waiting', startTime: plan.targetType === 'flow' ? flow!.startTime : plan.startTime,
-      steps: steps.map(settings => ({ command: structuredClone(this.cfg.commands.find(command => command.id === settings.commandId)!), settings: structuredClone(settings), status: 'waiting', attempts: [] })) };
+      steps: steps.map(settings => ({ command: structuredClone(config.commands.find(command => command.id === settings.commandId)!), settings: structuredClone(settings), status: 'waiting', attempts: [] })) };
   }
   private enqueue(record: RunRecord, occurrence?: { planId: string; at: number }): Promise<RunRecord> {
     const result = this.admission.then(async () => {
@@ -139,22 +140,58 @@ export class TaskEngine {
       }
     }
   }
+  private ensureReady(): void {
+    if (!this.ready || this.disposed || this.storageError) throw new Error(this.storageError || '任务服务尚未就绪');
+  }
+  private async manual(record: RunRecord): Promise<string> {
+    // 手动运行同样走触发登记与并发名额；跳过原因直接返回给界面。
+    const result = await this.enqueue(record);
+    return result.status === 'skipped' ? result.message! : '已启动：' + (result.testMode ? '演练' : '实际执行');
+  }
+  private describe(record: RunRecord): string {
+    return `${record.name}\n模式：${record.testMode ? '演练' : '实际执行'}\n` + record.steps.map((step, index) =>
+      `${index + 1}. ${step.command.name}${record.testMode && step.command.skipOnTest ? '（演练跳过）' : ''}\n${step.command.script}`).join('\n\n');
+  }
+  /** 用当前草稿生成一次快照，不写配置；调用前的编辑值在提交时固定。 */
+  private draftSnapshot(edit: EntityEdit, mode: ExecutionMode): RunRecord {
+    if (edit.kind !== 'plan') throw new Error('只能执行任务草稿');
+    // 当场运行与计划时间无关；临时按停用校验，让已过期的一次性任务也能手动执行。
+    const config = editTasks(this.cfg, { ...edit, values: { ...edit.values, enabled: false } }, this.clock.wall());
+    const plan = config.plans.find(item => item.id === edit.id);
+    if (!plan) throw new Error('任务草稿缺少执行目标');
+    return this.snapshot(config, plan, this.clock.wall(), mode === 'drill');
+  }
+  /** 命令库和流程可直接运行，不创建计划；运行记录不归属任何计划。 */
+  private directSnapshot(targetType: 'command' | 'flow', targetId: string, mode: ExecutionMode): RunRecord {
+    const target = targetType === 'flow' ? this.cfg.flows.find(item => item.id === targetId) : this.cfg.commands.find(item => item.id === targetId);
+    if (!target) throw new Error('命令或流程不存在，请先保存');
+    const plan: Plan = { id: '', name: target.name, targetType, targetId, type: 'daily', time: '00:00:00', enabled: true, step: {} };
+    return this.snapshot(this.cfg, plan, this.clock.wall(), mode === 'drill', undefined);
+  }
   runNow(planId: string, test = false): Promise<string> {
-    if (!this.ready || this.disposed || this.storageError) return Promise.reject(new Error(this.storageError || '任务服务尚未就绪'));
+    try { this.ensureReady(); } catch (error) { return Promise.reject(error); }
     const plan = this.cfg.plans.find(item => item.id === planId);
     if (!plan) return Promise.reject(new Error('请先保存并选择计划'));
     if (isExpired(plan, this.clock.wall())) return Promise.reject(new Error('当天一次任务已过期，请新建任务重新安排。'));
     // 在第一次 await 前固定配置，排队和持久化期间的编辑不能改变本次运行。
-    return this.enqueue(this.snapshot(plan, this.clock.wall(), test || plan.testMode !== false)).then(record =>
-      record.status === 'skipped' ? record.message! : '已启动：' + (record.testMode ? '测试模式' : '实际执行'));
+    return this.manual(this.snapshot(this.cfg, plan, this.clock.wall(), test || plan.testMode !== false));
   }
   preview(planId: string): string {
     const plan = this.cfg.plans.find(item => item.id === planId);
     if (!plan) throw new Error('计划不存在');
     if (isExpired(plan, this.clock.wall())) throw new Error('当天一次任务已过期，请新建任务重新安排。');
-    const record = this.snapshot(plan, this.clock.wall(), plan.testMode !== false);
-    return `${record.name}\n模式：${record.testMode ? '测试' : '实际执行'}\n` + record.steps.map((step, index) =>
-      `${index + 1}. ${step.command.name}${record.testMode && step.command.skipOnTest ? '（测试跳过）' : ''}\n${step.command.script}`).join('\n\n');
+    return this.describe(this.snapshot(this.cfg, plan, this.clock.wall(), plan.testMode !== false));
+  }
+  previewDraft(edit: EntityEdit, mode: ExecutionMode): string { return this.describe(this.draftSnapshot(edit, mode)); }
+  async runDraft(edit: EntityEdit, mode: ExecutionMode): Promise<string> {
+    this.ensureReady();
+    // 不检查计划的启用状态和日期：这是一次用户当场确认的独立运行。
+    return this.manual(this.draftSnapshot(edit, mode));
+  }
+  previewDirect(targetType: 'command' | 'flow', targetId: string, mode: ExecutionMode): string { return this.describe(this.directSnapshot(targetType, targetId, mode)); }
+  async runDirect(targetType: 'command' | 'flow', targetId: string, mode: ExecutionMode): Promise<string> {
+    this.ensureReady();
+    return this.manual(this.directSnapshot(targetType, targetId, mode));
   }
   cancel(id: string): void { const active = this.active.get(id); if (!active) throw new Error('该运行已经结束'); active.controller.abort(); }
   saveConfig(value: unknown, revision: number): void { validateTasks(value); this.options.config.saveModule('tasks', value, revision); }

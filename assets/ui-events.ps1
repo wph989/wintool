@@ -1,4 +1,19 @@
-﻿function Register-UiEvents([bool]$TestMode=$false) {
+﻿# 任务页运行当前草稿；命令库和流程页直接运行已保存内容，三种入口共用同一确认流程。
+# 定义在事件注册函数外，按钮和键盘处理器才能解析到此命令。
+function Start-SelectedRun([string]$mode) {
+    try {
+        if ($script:page -eq 0) {
+            $edit=Build-Edit $mode
+            Send-Action 'previewDraft' $edit '' '' $script:revision @{mode=$mode; token=$script:draftId}
+        } else {
+            $targetType=if ($script:page -eq 1) { 'command' } else { 'flow' }
+            $token=$targetType + ':' + $script:editId
+            Send-Action 'previewDirect' $null '' '' $script:revision @{targetType=$targetType; targetId=$script:editId; mode=$mode; token=$token}
+        }
+        Feedback '正在准备运行摘要…'
+    } catch { Feedback $_.Exception.Message $true; Update-Buttons }
+}
+function Register-UiEvents([bool]$TestMode=$false) {
 foreach ($id in @('TaskTimePicker','PlanStartTimePicker','FlowStartTimePicker')) {
     $script:c[$id].Add_ValueChanged({
         param($sender,$eventArgs)
@@ -35,13 +50,9 @@ foreach ($id in @('PlanName','RelativeValue','InlineScript','InlineCwd','InlineC
 foreach ($id in @('StepDelay','StepRetries','StepRetrySeconds','StepTimeout')) { $script:c[$id].Add_TextChanged({ if (-not $script:loading) { $script:stepDirty = $true; Dirty } }) }
 foreach ($id in @('StepCommand','StepFailure')) { $script:c[$id].Add_SelectionChanged({ if (-not $script:loading) { $script:stepDirty = $true; Dirty } }) }
 foreach ($id in @('TargetPicker','MissedPolicy','PlanFailure','CommandShell','InlineShell','RelativeUnit')) { $script:c[$id].Add_SelectionChanged({ Dirty }) }
-foreach ($id in @('PlanEnabled','PlanTestMode','CommandSkipTest','InlineSkipTest','Week0','Week1','Week2','Week3','Week4','Week5','Week6')) { $script:c[$id].Add_Click({ Dirty }) }
+foreach ($id in @('PlanEnabled','PlanModeActual','PlanModeDrill','CommandSkipTest','InlineSkipTest','Week0','Week1','Week2','Week3','Week4','Week5','Week6')) { $script:c[$id].Add_Click({ Dirty }) }
 $script:c.TaskDate.Add_SelectedDateChanged({ if (-not $script:loading) { $script:c.TaskDate.Tag=$true }; Dirty })
 $script:c.TaskDate.Add_CalendarOpened({ if (-not $script:loading) { Select-CurrentMoment 'Task' $true; Update-PlanSummary } })
-# 日期只能从日历选择：禁用模板文本框的键盘输入，点击时直接展开日历。
-[void]$script:c.TaskDate.ApplyTemplate()
-$dateText=$script:c.TaskDate.Template.FindName('PART_TextBox',$script:c.TaskDate); $dateText.IsReadOnly=$true
-$dateText.Add_PreviewMouseLeftButtonDown({ param($sender,$eventArgs); $script:c.TaskDate.IsDropDownOpen=$true; $eventArgs.Handled=$true })
 foreach ($id in @('PlanStartEnabled','FlowStartEnabled')) {
     $script:c[$id].Add_Click({
         param($sender,$eventArgs)
@@ -91,8 +102,59 @@ $script:c.WorkspaceTabs.Add_SelectionChanged({ param($sender,$eventArgs)
 foreach ($pair in @(@('PlansGrid','plans'),@('CommandsGrid','commands'),@('FlowsGrid','flows'))) {
     $script:c[$pair[0]].Add_SelectionChanged({ param($sender,$eventArgs)
         if ($script:loading -or -not $sender.SelectedItem) { return }
-        if (-not (Confirm-Discard)) { $script:loading=$true; $sender.SelectedItem=$sender.Items | Where-Object id -eq $script:editId | Select-Object -First 1; $script:loading=$false; return }
+        # 选中同一对象不重建表单，避免刷新列表后光标和展开状态被重置。
+        if ([string]$sender.SelectedItem.id -eq $script:editId) { return }
+        # 切换选择不弹窗：当前对象的输入原样存为草稿，切回时自动恢复。
+        Store-Draft
         Load-Editor $sender.SelectedItem
+    })
+}
+$script:c.PlansGrid.Add_PreviewMouseRightButtonDown({ param($sender,$eventArgs)
+    # 右键先选中该行，菜单动作始终作用于用户指向的任务。
+    $row=Find-VisualParent $eventArgs.OriginalSource ([Windows.Controls.DataGridRow])
+    if ($row) { $row.IsSelected=$true; $script:c.PlansGrid.SelectedItem=$row.Item }
+})
+$script:c.PlansGrid.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent,[Windows.RoutedEventHandler]{
+    param($sender,$eventArgs)
+    $toggle=Find-VisualParent $eventArgs.OriginalSource ([Windows.Controls.Primitives.ToggleButton])
+    if ($script:loading -or -not $toggle -or -not $toggle.DataContext) { return }
+    $plan=$script:state.plans | Where-Object id -eq $toggle.DataContext.id | Select-Object -First 1
+    if (-not $plan) { return }
+    $eventArgs.Handled=$true
+    # 行内开关是状态的镜像；配置同步后再显示新值，避免看起来已生效。
+    $toggle.IsChecked=[bool]$plan.enabled
+    Toggle-PlanEnabled $plan
+})
+if ($script:c.PlanMenuRun) {
+    $script:c.PlanMenuRun.Add_Click({
+        $plan=Get-SelectedPlan; if (-not $plan) { return }
+        Send-Action 'previewRun' $null $plan.id '' $script:revision
+        Feedback '正在准备运行摘要…'
+    })
+    $script:c.PlanMenuToggle.Add_Click({ $plan=Get-SelectedPlan; if ($plan) { Toggle-PlanEnabled $plan } })
+    $script:c.PlanMenuResult.Add_Click({
+        $plan=Get-SelectedPlan; if (-not $plan) { return }
+        $run=$script:state.runs | Where-Object planId -eq $plan.id | Select-Object -First 1
+        if (-not $run) { Feedback '这个任务还没有运行记录。'; return }
+        $script:c.WorkspaceTabs.SelectedIndex=3
+        $script:c.RunsGrid.SelectedItem=$run; $script:c.RunsGrid.ScrollIntoView($run); Show-Run
+    })
+    $script:c.PlanMenuCopy.Add_Click({
+        $plan=Get-SelectedPlan; if (-not $plan) { return }
+        $config=$script:state.config
+        $text=if ($plan.targetType -eq 'flow') {
+            $flow=$config.flows | Where-Object id -eq $plan.targetId | Select-Object -First 1
+            if ($flow) { @($flow.steps | ForEach-Object { ($config.commands | Where-Object id -eq $_.commandId | Select-Object -First 1).script }) -join "`r`n" }
+        } else { ($config.commands | Where-Object id -eq $plan.targetId | Select-Object -First 1).script }
+        if (-not $text) { Feedback '找不到这个任务引用的命令。' $true; return }
+        try { [Windows.Clipboard]::SetText([string]$text); Feedback '已复制任务引用的命令内容。' } catch { Feedback '复制失败，剪贴板暂不可用。' $true }
+    })
+    $script:c.PlanMenuDelete.Add_Click({
+        $plan=Get-SelectedPlan; if (-not $plan -or $script:pending -or $script:ownSave) { return }
+        if ([Windows.MessageBox]::Show($script:window,('删除任务「' + $plan.name + '」？'),'删除任务','YesNo','Question') -ne 'Yes') { return }
+        # 删除列表中的其他任务不锁定当前编辑；只有删除当前对象才等待重载。
+        Send-Action 'deleteEntity' @{kind='plan';id=$plan.id}
+        Feedback '正在删除任务…'
     })
 }
 $script:c.StepsGrid.Add_SelectionChanged({
@@ -127,21 +189,33 @@ foreach ($id in @('StepUpButton','StepDownButton')) {
         $script:stepIndex=$next; Load-Step; Dirty
     })
 }
-foreach ($id in @('NewPlanButton','NewCommandButton','NewFlowButton')) { $script:c[$id].Add_Click({ if (Confirm-Discard) { Load-Editor } }) }
+foreach ($id in @('NewPlanButton','NewCommandButton','NewFlowButton')) { $script:c[$id].Add_Click({ if (-not (Confirm-Discard)) { return }; Discard-CurrentDraft; Load-Editor }) }
 foreach ($id in @('ShutdownPresetButton','RestartPresetButton')) {
-    $script:c[$id].Add_Click({ param($sender,$eventArgs); if (-not (Confirm-Discard)) { return }; Load-Editor; $restart=$sender.Name -eq 'RestartPresetButton'; $script:c.CommandName.Text=$(if ($restart) { '重启（60 秒倒计时）' } else { '关机（60 秒倒计时）' }); $script:c.CommandScript.Text='shutdown ' + $(if ($restart) { '/r' } else { '/s' }) + ' /t 60'; $script:c.CommandSkipTest.IsChecked=$true; Dirty })
+    $script:c[$id].Add_Click({ param($sender,$eventArgs); if (-not (Confirm-Discard)) { return }; Discard-CurrentDraft; Load-Editor; $restart=$sender.Name -eq 'RestartPresetButton'; $script:c.CommandName.Text=$(if ($restart) { '重启（60 秒倒计时）' } else { '关机（60 秒倒计时）' }); $script:c.CommandScript.Text='shutdown ' + $(if ($restart) { '/r' } else { '/s' }) + ' /t 60'; $script:c.CommandSkipTest.IsChecked=$true; Dirty })
 }
 $script:c.RobocopyButton.Add_Click({ $script:c.CommandCodes.Text = '0, 1, 2, 3, 4, 5, 6, 7' })
 $script:c.SaveButton.Add_Click({ Save-Current })
-$script:c.ReloadButton.Add_Click({ if (Confirm-Discard) { $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''; Update-State @{ tasks=$script:state; configuration=$script:configuration }; Feedback '已重新载入。' } })
+$script:c.ReloadButton.Add_Click({ if (Confirm-Discard) { Discard-CurrentDraft; $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''; Update-State @{ tasks=$script:state; configuration=$script:configuration }; Feedback '已重新载入。' } })
+$script:c.DiscardDraftButton.Add_Click({
+    if ($script:pending -or $script:ownSave) { return }
+    $key=Current-DraftKey
+    if (-not $script:drafts.ContainsKey($key)) { return }
+    if ([Windows.MessageBox]::Show($script:window,'放弃当前对象未保存的修改？已保存的内容不受影响。','放弃草稿','YesNo','Warning') -ne 'Yes') { return }
+    $script:drafts.Remove($key)
+    $collection=Current-Collection; $id=$script:editId
+    $item=if ($collection -and $id) { $script:state.config.$collection | Where-Object id -eq $id | Select-Object -First 1 } else { $null }
+    $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''
+    Load-Editor $item -DiscardDraft
+    Feedback '已放弃当前草稿，恢复为已保存内容。'
+})
 $script:c.DeleteButton.Add_Click({
     if (-not $script:editId -or [Windows.MessageBox]::Show($script:window,'删除当前对象？被引用的命令或流程须先解除引用。','删除','YesNo','Question') -ne 'Yes') { return }
     $edit=@{kind=@('plan','command','flow')[$script:page];id=$script:editId}
     $script:saveBaseToken=$script:configToken; Set-SaveState 'saving'; Update-Buttons; Send-Action 'deleteEntity' $edit
 })
-$script:c.CheckButton.Add_Click({ try { if ($script:page -eq 4) { Send-Action 'validateJson' $null '' $script:c.JsonEditor.Text } else { Send-Action 'validateEntity' (Build-Edit) } } catch { Feedback $_.Exception.Message $true } })
-$script:c.TestButton.Add_Click({ Send-Action 'testRun' $null $script:editId })
-$script:c.RunButton.Add_Click({ Send-Action 'previewRun' $null $script:editId })
+$script:c.CheckButton.Add_Click({ try { Clear-FieldError; if ($script:page -eq 4) { Send-Action 'validateJson' $null '' $script:c.JsonEditor.Text } else { Send-Action 'validateEntity' (Build-Edit) } } catch { Feedback $_.Exception.Message $true } })
+$script:c.TestButton.Add_Click({ Start-SelectedRun 'drill' })
+$script:c.RunButton.Add_Click({ Start-SelectedRun 'actual' })
 $script:c.ResultsButton.Add_Click({
     $planId=$script:editId
     $run=$script:state.runs | Where-Object planId -eq $planId | Select-Object -First 1
@@ -159,7 +233,7 @@ $script:c.MorePopup.Add_PreviewKeyDown({
     param($sender,$eventArgs)
     if ($eventArgs.Key -eq 'Escape') { $script:c.MorePopup.IsOpen=$false; [void]$script:c.MoreButton.Focus(); $eventArgs.Handled=$true }
 })
-foreach ($id in @('ReloadButton','CheckButton','DeleteButton','LogsButton','HideButton','QuitButton')) {
+foreach ($id in @('ReloadButton','DiscardDraftButton','CheckButton','DeleteButton','LogsButton','HideButton','QuitButton')) {
     $script:c[$id].Add_Click({ $script:c.MorePopup.IsOpen=$false })
 }
 $script:c.PauseButton.Add_Click({ $script:pauseBaseToken=$script:configToken; $script:pausePending=$true; Update-Buttons; Send-Action 'togglePause' })
@@ -172,6 +246,32 @@ $script:c.QuitButton.Add_Click({
     if ($script:pending -or $script:ownSave) { return }
     $hasDraft=$script:dirty -or $script:drafts.Count -gt 0
     if (-not $hasDraft -or [Windows.MessageBox]::Show($script:window,'退出将放弃各页面未保存的草稿，是否退出？','未保存的修改','YesNo','Warning') -eq 'Yes') { $script:quitting=$true; $script:window.Close() }
+})
+# 键盘快捷键只覆盖高频动作；Delete 在输入框中仍由文本控件处理。
+$script:window.Add_PreviewKeyDown({
+    param($sender,$eventArgs)
+    $modifiers=[Windows.Input.Keyboard]::Modifiers
+    $ctrl=($modifiers -band [Windows.Input.ModifierKeys]::Control) -ne 0
+    $shift=($modifiers -band [Windows.Input.ModifierKeys]::Shift) -ne 0
+    $key=$eventArgs.Key
+    if ($ctrl -and $key -eq [Windows.Input.Key]::S) {
+        if (-not $script:pending -and -not $script:ownSave -and $script:page -ne 3) { Save-Current }
+        $eventArgs.Handled=$true; return
+    }
+    if ($ctrl -and $key -eq [Windows.Input.Key]::N) { New-Current; $eventArgs.Handled=$true; return }
+    if ($key -eq [Windows.Input.Key]::F5) {
+        if ($script:c.ReloadButton.IsEnabled) { $script:c.ReloadButton.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Button]::ClickEvent))) }
+        $eventArgs.Handled=$true; return
+    }
+    if ($ctrl -and $key -eq [Windows.Input.Key]::Enter) {
+        if ($script:page -le 2 -and $script:c.RunButton.IsEnabled) { Start-SelectedRun $(if ($shift) { 'drill' } else { 'actual' }) }
+        $eventArgs.Handled=$true; return
+    }
+    if ($key -eq [Windows.Input.Key]::Delete -and $script:page -eq 2 -and $script:stepIndex -ge 0) {
+        if ([Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.Primitives.TextBoxBase]) { return }
+        $script:c.RemoveStepButton.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Button]::ClickEvent)))
+        $eventArgs.Handled=$true
+    }
 })
 # 时长控件统一使用“天 + 完整时刻”的弹层；模板内的原生时间控件负责秒级范围。
 foreach ($id in @('RelativeValue','PlanRetrySeconds','PlanTimeout','StepDelay','StepRetrySeconds','StepTimeout')) {

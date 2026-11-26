@@ -29,6 +29,10 @@ export class TasksModule implements ToolModule {
   start(): void { this.engine.start(); }
   getUiState(): ReturnType<TaskEngine['getState']> { return this.engine.getState(); }
   getRun(id: string) { return this.engine.detail(id); }
+  previewDraft(edit: Parameters<TaskEngine['previewDraft']>[0], mode: Parameters<TaskEngine['previewDraft']>[1]) { return this.engine.previewDraft(edit, mode); }
+  runDraft(edit: Parameters<TaskEngine['runDraft']>[0], mode: Parameters<TaskEngine['runDraft']>[1]) { return this.engine.runDraft(edit, mode); }
+  previewDirect(targetType: Parameters<TaskEngine['previewDirect']>[0], targetId: string, mode: Parameters<TaskEngine['previewDirect']>[2]) { return this.engine.previewDirect(targetType, targetId, mode); }
+  runDirect(targetType: Parameters<TaskEngine['runDirect']>[0], targetId: string, mode: Parameters<TaskEngine['runDirect']>[2]) { return this.engine.runDirect(targetType, targetId, mode); }
   async handleUiAction(action: string, id?: string): Promise<string> {
     switch (action) {
       case 'togglePause': return this.engine.togglePause() ? '后续计划已暂停' : '计划已恢复';

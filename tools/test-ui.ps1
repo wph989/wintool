@@ -1,5 +1,8 @@
 ﻿param([switch]$Packaged, [switch]$SkipPreflight)
 
+# 统一 UTF-8：node 输出的运行记录含中文名称，按控制台默认代码页解码会导致比对失败。
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 
@@ -34,6 +37,10 @@ public static class WinToolUiNative {
 
     private delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int max);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
@@ -44,6 +51,25 @@ public static class WinToolUiNative {
     [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr VirtualAllocEx(IntPtr process, IntPtr address, IntPtr size, uint allocationType, uint protect);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool VirtualFreeEx(IntPtr process, IntPtr address, IntPtr size, uint freeType);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool WriteProcessMemory(IntPtr process, IntPtr address, ref SYSTEMTIME value, IntPtr size, out IntPtr written);
+
+    public static IntPtr FindWindowByTitle(string title, int processId) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((hwnd, state) => {
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid != (uint)processId || !IsWindowVisible(hwnd)) return true;
+            var text = new StringBuilder(256);
+            GetWindowText(hwnd, text, text.Capacity);
+            if (text.ToString() == title) { found = hwnd; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static void ClickMessageBoxYes(IntPtr dialog) {
+        // WM_COMMAND + IDYES，避免额外 UIA 查询干扰模态窗口。
+        SendMessage(dialog, 0x0111, (IntPtr)6, IntPtr.Zero);
+    }
 
     public static IntPtr FindChildByClass(IntPtr parent, string className) {
         IntPtr found = IntPtr.Zero;
@@ -164,6 +190,23 @@ function Click($parent, [string]$id) {
     $pattern.Invoke()
 }
 
+function Confirm-Run-Dialog {
+    # “演练运行”“实际运行”共用预览确认框；自动化必须显式确认，不能只等运行开始。
+    # MessageBox 是原生模态窗口，用 Win32 查找并按“是”；模态期间额外的 UIA 树查询会超时。
+    $handle = [IntPtr]::Zero
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $handle = [WinToolUiNative]::FindWindowByTitle('确认立即执行', $script:uiProcessId)
+        if ($handle -ne [IntPtr]::Zero) { break }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($handle -eq [IntPtr]::Zero) {
+        $feedback = try { (Find-Control $window 'Feedback').Current.Name } catch { '<无反馈控件>' }
+        throw ('运行确认对话框未出现。反馈：' + $feedback)
+    }
+    [WinToolUiNative]::ClickMessageBoxYes($handle)
+}
+
 function Set-Text($parent, [string]$id, [string]$value) {
     $control = Find-Control $parent $id
     $pattern = [System.Windows.Automation.ValuePattern]$control.GetCurrentPattern(
@@ -231,6 +274,13 @@ function Set-Check($parent, [string]$id, [bool]$checked) {
         [System.Windows.Automation.TogglePattern]::Pattern)
     $isChecked = $pattern.Current.ToggleState -eq 'On'
     if ($isChecked -ne $checked) { $pattern.Toggle() }
+}
+
+function Select-Radio([string]$id) {
+    $control = Find-Control $window $id
+    $pattern = [System.Windows.Automation.SelectionItemPattern]$control.GetCurrentPattern(
+        [System.Windows.Automation.SelectionItemPattern]::Pattern)
+    $pattern.Select()
 }
 
 function Select-GridItem($gridId, [string]$name) {
@@ -400,15 +450,16 @@ try {
     if ((Read-Selected $window 'ScheduleType') -ne '多久后执行' -or (Read-Text $window 'RelativeValue') -ne '30') {
         throw '30 分钟快捷入口没有选中相对时间'
     }
+    Select-Radio 'PlanModeDrill'
     $relativeBefore = [DateTime]::Now
     Click $window 'SaveButton'
     [void](Wait-Until {
         $root = Read-Root
         $plan = if ($root) { @($root.modules.tasks.plans | Where-Object name -eq '相对任务') | Select-Object -First 1 }
-        if (-not $plan -or $plan.type -ne 'once' -or -not $plan.inlineCommand) { return $false }
+        if (-not $plan -or $plan.type -ne 'once' -or -not $plan.inlineCommand -or $plan.testMode -ne $true) { return $false }
         $at = Convert-ConfigTime ([string]$plan.at)
         return $at -ge $relativeBefore.AddMinutes(29).AddSeconds(55) -and $at -le $relativeBefore.AddMinutes(30).AddSeconds(5)
-    } '相对任务保存 30 分钟截止时间')
+    } '相对任务保存 30 分钟截止时间与演练模式')
     Wait-SaveState
     Write-Output '通过：相对时间任务'
 
@@ -420,12 +471,13 @@ try {
     Set-Text $window 'PlanName' '每天命令'
     Select-Option $window 'ScheduleType' '每天'
     Set-NativeTime 'TaskTimeHost' ([DateTime]::Today.AddHours(23).AddMinutes(59).AddSeconds(57))
+    Select-Radio 'PlanModeActual'
     Click $window 'SaveButton'
     [void](Wait-Until {
         $root = Read-Root
         $plan = if ($root) { @($root.modules.tasks.plans | Where-Object name -eq '每天命令') | Select-Object -First 1 }
-        return $plan -and $plan.type -eq 'daily' -and $plan.time -eq '23:59:57' -and $plan.targetId -eq 'e2e'
-    } '每天任务保存原生时间')
+        return $plan -and $plan.type -eq 'daily' -and $plan.time -eq '23:59:57' -and $plan.targetId -eq 'e2e' -and $plan.testMode -eq $false
+    } '每天任务保存原生时间与实际执行模式')
     Wait-SaveState
     Write-Output '通过：每天任务和原生时间'
 
@@ -439,6 +491,7 @@ try {
     Select-Option $window 'ScheduleType' '指定日期时间'
     Click $window 'DateTomorrow'
     Set-NativeTime 'TaskTimeHost' ($tomorrow.AddHours(22).AddMinutes(15).AddSeconds(30))
+    Select-Radio 'PlanModeDrill'
     Click $window 'SaveButton'
     $expectedAt = $tomorrow.ToString('yyyy-MM-dd') + 'T22:15:30'
     [void](Wait-Until {
@@ -460,6 +513,7 @@ try {
     Set-Check $window 'Week3' $true
     Set-Check $window 'Week2' $false
     Set-NativeTime 'TaskTimeHost' ([DateTime]::Today.AddHours(8).AddMinutes(5).AddSeconds(6))
+    Select-Radio 'PlanModeDrill'
     Click $window 'SaveButton'
     [void](Wait-Until {
         $root = Read-Root
@@ -479,6 +533,7 @@ try {
         Set-Text $window 'PlanName' '当天一次任务'
         Select-Option $window 'ScheduleType' '一次性任务（仅当天）'
         Set-NativeTime 'TaskTimeHost' $todayAt
+        Select-Radio 'PlanModeDrill'
         Click $window 'SaveButton'
         [void](Wait-Until {
             $root = Read-Root
@@ -564,12 +619,13 @@ try {
     Wait-SaveState
     Write-Output '通过：图形保存保留扩展字段'
 
-    # 真实执行一次测试任务，以运行数据库验证命令确实启动过，再从结果入口读取步骤输出。
+    # 演练运行一次任务；该命令未标记跳过，因此仍会真实执行，以运行数据库验证命令确实启动过，再从结果入口读取步骤输出。
     Select-Tab 'PlansTab' 'PlanSearch'
     [void](Wait-Until { Select-GridItem 'PlansGrid' '每天命令-图形保存' } '选择待运行任务')
     [void](Wait-Until { (Find-Control $window 'PlanHeading').Current.Name -eq '每天命令-图形保存' } '载入待运行任务')
-    [void](Wait-Until { (Find-Control $window 'TestButton').Current.IsEnabled } '测试运行按钮可用')
+    [void](Wait-Until { (Find-Control $window 'TestButton').Current.IsEnabled } '演练运行按钮可用')
     Click $window 'TestButton'
+    Confirm-Run-Dialog
     $runPlanName = '每天命令-图形保存'
     [void](Wait-Until {
         $runs = @(Read-Runs)
@@ -584,7 +640,7 @@ try {
         $details = Read-Text $window 'RunDetails'
         $details -match '状态：已完成' -and $details -match '步骤 1：' -and $details -match 'UI_HISTORY_OK' -and $details -match '退出码：0'
     } '历史页展示运行详情' 20)
-    Write-Output '通过：测试执行与运行历史'
+    Write-Output '通过：演练执行与运行历史'
 
     $originalBounds = $window.Current.BoundingRectangle
     Select-Tab 'PlansTab' 'PlanSearch'
@@ -618,7 +674,7 @@ try {
     Click $window 'QuitButton'
     [void](Wait-Until { $appProcess.HasExited } '工具箱主进程退出' 25)
     $passed = $true
-    "通过：五页签、五类计划、原生时间、命令库、流程、JSON 扩展字段、真实测试运行、运行历史、1000×720 布局、收起唤回与正常退出。证据目录：$checkRoot"
+    "通过：五页签、五类计划、原生时间、命令库、流程、JSON 扩展字段、演练执行、运行历史、1000×720 布局、收起唤回与正常退出。证据目录：$checkRoot"
 } catch {
     Write-Output $_.ScriptStackTrace
     throw

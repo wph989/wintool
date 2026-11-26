@@ -57,10 +57,28 @@ async function save(cfg) { engine.saveConfig(cfg, store.revision); }
   const calls = [];
   await setup(cfg, async (text, timeout) => { calls.push({ text, timeout, at: performance.now() }); return ok; });
   assert.equal(engine.getState().runs.length, 0, '初始化不能启动计划');
+  const presentedPlan = engine.getState().plans.find(item => item.id === 'p');
+  assert.equal(presentedPlan.displayNext, '已停用');
+  assert.equal(presentedPlan.displayDot, 'off');
+  assert.equal(presentedPlan.nextAt, 0);
   await engine.runNow('p', true); let runs = await finished();
   assert.deepEqual(calls.map(item => item.text), ['a', 'b']); assert.equal(calls[0].timeout, 180);
   assert.ok(calls[1].at - calls[0].at >= 950); assert.equal(runs[0].steps[1].status, 'simulated');
   assert.equal(engine.getState().runs[0].steps, undefined);
+
+  // 草稿和命令库内容都可以直接运行：不保存配置，快照固定提交时的内容与执行方式。
+  const draftCalls = [];
+  await setup({ commands: [command('lib')], flows: [{ id: 'f', name: '流程', steps: [{ commandId: 'lib' }] }], plans: [] },
+    async text => { draftCalls.push(text); return ok; });
+  const draftEdit = { kind: 'plan', id: 'draft-run', values: { name: '草稿任务', targetType: 'command', targetId: 'lib', enabled: true, testMode: true }, schedule: { kind: 'daily', time: '23:00:00' } };
+  assert.match(engine.previewDraft(draftEdit, 'drill'), /模式：演练/);
+  assert.match(engine.previewDirect('command', 'lib', 'actual'), /模式：实际执行/);
+  await engine.runDraft(draftEdit, 'actual'); runs = await finished();
+  assert.deepEqual(draftCalls, ['lib']); assert.equal(runs[0].testMode, false); assert.equal(runs[0].planId, 'draft-run');
+  assert.equal(engine.getState().config.plans.length, 0, '运行草稿不能写入配置');
+  await engine.runDirect('flow', 'f', 'drill'); runs = await finished(2);
+  assert.deepEqual(draftCalls, ['lib', 'lib']); assert.equal(runs.find(run => !run.planId).testMode, true);
+  await assert.rejects(() => engine.runDirect('command', 'missing', 'actual'), /不存在/);
 
   const retry = structuredClone(cfg); retry.flows[0].steps = [{ commandId: 'a', maxRetries: 2, retryIntervalSec: 1, onFailure: 'continue', timeoutSec: 0 }, { commandId: 'b' }];
   let attempts = 0;
@@ -98,7 +116,7 @@ async function save(cfg) { engine.saveConfig(cfg, store.revision); }
   await setup(once, async () => { executions++; return ok; }, database); engine.tick(); await delay(30); assert.equal(executions, 1, '重启不重跑');
   once.commands[1].script='new script'; once.plans[0].name='重新命名'; once.plans[0].testMode=true;
   once.plans[0].step={maxRetries:1}; await save(once); engine.tick(); await delay(20);
-  assert.equal(executions,1,'名称、脚本、测试模式及选项变化不能重置游标');
+  assert.equal(executions,1,'名称、脚本、演练模式及选项变化不能重置游标');
   once.plans[0].at='2030-01-01T10:00:01'; now+=1000; await save(once); engine.tick(); await finished(2);
   assert.equal(executions,2,'更新为更高的发生时间后形成新触发');
 
@@ -153,5 +171,5 @@ async function save(cfg) { engine.saveConfig(cfg, store.revision); }
   let abortCalls=0;
   await setup(once, async (_text,_timeout,_log,signal)=>{abortCalls++; await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true})); return {...ok,code:1116};});
   const first=engine.abortShutdown(); assert.equal(engine.abortShutdown(),first); await engine.dispose(); await first; assert.equal(abortCalls,1);
-  console.log('通过：任务模型、测试跳过、间隔、重试/失败策略、异常收尾、并发、快照、取消、稳定游标与重启、错过、跨日、存储重试、双时钟及控制命令退出。');
+  console.log('通过：任务模型、演练跳过、间隔、重试/失败策略、异常收尾、并发、快照、取消、稳定游标与重启、错过、跨日、存储重试、双时钟及控制命令退出。');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{await engine?.dispose();store?.dispose();check.cleanup();});

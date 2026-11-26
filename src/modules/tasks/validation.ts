@@ -35,7 +35,7 @@ export function validateTasks(value: unknown): void {
     if (!['cmd', 'powershell'].includes(command.shell)) fail('执行环境须为 CMD 或 PowerShell');
     if (typeof command.script !== 'string' || !command.script.trim()) fail(`「${command.name}」的命令内容不能为空`);
     if (command.cwd !== undefined && typeof command.cwd !== 'string') fail('工作目录须为文本');
-    boolean(command.skipOnTest, '测试时跳过');
+    boolean(command.skipOnTest, '演练时跳过');
     if (command.successExitCodes !== undefined && (!Array.isArray(command.successExitCodes) || !command.successExitCodes.length || command.successExitCodes.length > 256 || command.successExitCodes.some(code => !Number.isInteger(code) || code < 0 || code > 2147483647))) fail('成功退出码须为非空整数数组，最多 256 项');
   }
   for (const flow of cfg.flows) {
@@ -50,7 +50,7 @@ export function validateTasks(value: unknown): void {
     else fail('计划类型须为 daily、once 或 weekly');
     if (plan.type === 'weekly' && (!Array.isArray(plan.weekdays) || !plan.weekdays.length || plan.weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6))) fail('每周计划至少选择一天');
     if (typeof plan.enabled !== 'boolean') fail('计划启用状态须为 true 或 false');
-    boolean(plan.testMode, '测试模式'); boolean(plan.inlineCommand, '就地编辑命令');
+    boolean(plan.testMode, '演练模式'); boolean(plan.inlineCommand, '就地编辑命令');
     if (plan.inlineCommand && plan.targetType !== 'command') fail('就地编辑命令仅适用于单条命令任务');
     boolean(plan.sameDayOnly, '仅当天有效');
     if (plan.sameDayOnly && plan.type !== 'once') fail('仅当天有效只适用于一次性任务');

@@ -31,6 +31,17 @@ foreach ($request in @($b,$a)) {
     Assert ($run.action -eq 'runNow' -and $run.planId -eq $request.planId -and $run.revision -eq $request.revision) '重叠预览使用了另一请求的目标或版本'
 }
 $script:c=@{RunsGrid=[PSCustomObject]@{SelectedItem=[PSCustomObject]@{id='B'}}}; $script:shown=0
+$edit=@{kind='plan';id='draft';values=@{};schedule=@{kind='daily';time='12:00:00'}}
+Send-Action 'previewDraft' $edit '' '' 12 @{mode='drill';token='draft'}
+$draftPreview=$script:sent[$script:sent.Count-1]
+Receive-Result ([PSCustomObject]@{requestId=$draftPreview.requestId;action='previewDraft';success=$true;message='预览';data=@{token='draft';revision=12}})
+$run=$script:sent[$script:sent.Count-1]
+Assert ($run.action -eq 'runDraft' -and $run.mode -eq 'drill' -and $run.edit.id -eq 'draft' -and $run.revision -eq 12) '草稿确认后没有原样重发同一份编辑'
+Send-Action 'previewDirect' $null '' '' 13 @{targetType='flow';targetId='f';mode='actual';token='flow:f'}
+$directPreview=$script:sent[$script:sent.Count-1]
+Receive-Result ([PSCustomObject]@{requestId=$directPreview.requestId;action='previewDirect';success=$true;message='预览';data=@{token='flow:f';revision=13}})
+$run=$script:sent[$script:sent.Count-1]
+Assert ($run.action -eq 'runDirect' -and $run.targetType -eq 'flow' -and $run.targetId -eq 'f' -and $run.mode -eq 'actual') '命令或流程确认后没有按目标立即运行'
 Send-Action 'getRun' $null 'A'; $a=$script:sent[$script:sent.Count-1]
 Send-Action 'getRun' $null 'B'; $b=$script:sent[$script:sent.Count-1]
 Receive-Result ([PSCustomObject]@{requestId=$b.requestId;action='getRun';success=$true;data=@{id='B';version=3}})

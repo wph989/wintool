@@ -37,6 +37,8 @@ export interface Plan {
 }
 export interface TasksConfig { commands: Command[]; flows: Flow[]; plans: Plan[]; paused?: boolean; maxConcurrent?: number }
 export type RunStatus = 'waiting' | 'queued' | 'running' | 'retrying' | 'succeeded' | 'partial' | 'failed' | 'canceled' | 'interrupted' | 'skipped';
+/** 实际执行与演练；演练跳过标记 skipOnTest 的命令并记录模拟成功。 */
+export type ExecutionMode = 'actual' | 'drill';
 export interface Attempt { startedAt: number; endedAt?: number; exitCode?: number | null; timedOut?: boolean; outputTail?: string; outputPruned?: boolean; error?: string }
 export interface StepRun {
   command: Command;

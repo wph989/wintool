@@ -23,7 +23,7 @@ $script:window.WindowStartupLocation='Manual'; $script:window.Left=-10000
 $script:window.ShowInTaskbar=$false; $script:window.ShowActivated=$false
 $script:window.Show()
 Register-UiEvents $true
-function Confirm-Discard { return $true }
+function Confirm-Discard { $script:discardCalls++; return $true }
 function Build-Config {
     $payload=@{config=$script:cfg;edit=(Build-Edit)} | ConvertTo-Json -Depth 80 -Compress
     $response=($payload | node (Join-Path $PSScriptRoot 'ui-editor-fixture.cjs')) | ConvertFrom-Json
@@ -31,7 +31,7 @@ function Build-Config {
     return $response.config
 }
 function Write-Message($message) {
-    $script:sent=[PSCustomObject]@{requestId=$message.requestId;action=$message.action;edit=$message.edit;revision=$message.revision;text=$message.configText;config=$null}
+    $script:sent=[PSCustomObject]@{requestId=$message.requestId;action=$message.action;edit=$message.edit;revision=$message.revision;text=$message.configText;config=$null;planId=$message.planId;enabled=$message.enabled}
     if ($message.action -eq 'saveEntity') { $script:sent.config=Build-Config }
 }
 function Receive-Pause {
@@ -96,7 +96,8 @@ $script:loading=$true; Set-Clock 'Task' '00:00:00'; $script:c.TaskDate.SelectedD
 $before=[DateTime]::Now.AddSeconds(-1)
 $script:c.ScheduleType.SelectedIndex=1
 $moment=$script:c.TaskDate.SelectedDate.Date.Add([TimeSpan]::Parse((Read-Clock)))
-Assert ($moment -ge $before -and $moment -le [DateTime]::Now -and $script:c.TaskDate.Template.FindName('PART_TextBox',$script:c.TaskDate).IsReadOnly) '首次选择的日期时刻不是当前值，或日期仍允许手输'
+Assert ($moment -ge $before -and $moment -le [DateTime]::Now) '首次选择的日期时刻不是当前值'
+Assert (-not $script:c.TaskDate.Template.FindName('PART_TextBox',$script:c.TaskDate).IsReadOnly) '日期字段仍不允许直接输入'
 Set-Clock 'Task' '08:09:10'; $script:c.TaskDate.SelectedDate=[DateTime]::Today.AddDays(3)
 $script:c.TaskDate.IsDropDownOpen=$true; $script:c.TaskDate.IsDropDownOpen=$false
 $script:c.ScheduleType.SelectedIndex=0; $script:c.ScheduleType.SelectedIndex=1
@@ -112,7 +113,7 @@ $script:c.PlanStartEnabled.IsChecked=$true; $before=[DateTime]::Now.AddSeconds(-
 $moment=[DateTime]::Today.Add([TimeSpan]::Parse((Read-Clock 'PlanStart')))
 Assert ($moment -ge $before -and $moment -le [DateTime]::Now) '首次启用最早开始时间仍为零点'
 Reset-Editor $initialConfig 60 0
-$script:c.ScheduleType.SelectedIndex=4; $script:c.InlineScript.Text='echo today'
+$script:c.ScheduleType.SelectedIndex=4; $script:c.InlineScript.Text='echo today'; $script:c.PlanModeDrill.IsChecked=$true
 Set-Clock 'Task' '23:59:59'; $script:c.PlanStartEnabled.IsChecked=$true; Set-Clock 'PlanStart' '23:59:59'
 Assert ($script:c.DateRow.Visibility -eq 'Collapsed' -and $script:c.OnceHint.Visibility -eq 'Visible') '当天任务仍要求选日期'
 $script:c.WorkspaceTabs.SelectedIndex=1; $script:c.WorkspaceTabs.SelectedIndex=0
@@ -120,7 +121,7 @@ $built=Build-Config
 Assert ($built.plans[0].sameDayOnly -and $built.plans[0].at -eq ([DateTime]::Today.ToString('yyyy-MM-dd') + 'T23:59:59') -and $built.plans[0].startTime -eq '23:59:59') '当天任务日期、时间选择或最早时间草稿丢失'
 $yesterday=Copy-Value $built; $yesterday.plans[0].at=[DateTime]::Today.AddDays(-1).ToString('yyyy-MM-dd') + 'T23:59:59'
 Reset-Editor $yesterday 61 0; Load-Editor $script:cfg.plans[0]
-Assert (-not $script:c.TestButton.IsEnabled -and -not $script:c.RunButton.IsEnabled) '过期任务仍允许从界面运行'
+Assert ($script:c.TestButton.IsEnabled -and $script:c.RunButton.IsEnabled) '过期任务无法手动运行当前内容'
 $script:c.PlanName.Text='只改名称'
 Assert ((Build-Config).plans[0].at -eq $yesterday.plans[0].at -and $script:c.OnceHint.Text -match '已过期') '重新打开或编辑名称使过期任务绑定到今天'
 $script:c.ScheduleType.SelectedIndex=0
@@ -131,7 +132,7 @@ $script:c.WorkspaceTabs.SelectedIndex=1; $script:c.WorkspaceTabs.SelectedIndex=2
 Assert ((Build-Config).flows[0].startTime -eq '08:09:10') '流程最早开始时间选择未保留'
 $script:c.FlowStartEnabled.IsChecked=$false
 Assert (-not (Build-Config).flows[0].PSObject.Properties['startTime']) '取消最早开始时间后仍保留限制'
-Reset-Editor $initialConfig 63 0; $script:c.ScheduleType.SelectedIndex=4; $script:c.InlineScript.Text='echo too late'; Set-Clock 'Task' '00:00:00'
+Reset-Editor $initialConfig 63 0; $script:c.ScheduleType.SelectedIndex=4; $script:c.InlineScript.Text='echo too late'; Set-Clock 'Task' '00:00:00'; $script:c.PlanModeDrill.IsChecked=$true
 $rejected=$false
 try { $null=Build-Config } catch { $rejected=$_.Exception.Message -match '执行时间已过' }
 Assert $rejected '当天一次允许新建已过去且启用的执行时间'
@@ -146,7 +147,7 @@ foreach ($navigation in @('select','new')) {
     Update-State (State-For $external 2)
     Assert ($script:dirty -and $script:revision -eq 1 -and $script:c.CommandName.Text -eq '尚未保存') '外部更新覆盖草稿或提前更新版本'
     switch ($navigation) {
-        'select' { $script:c.CommandsGrid.SelectedItem=$script:cfg.commands[1] }
+        'select' { $script:c.CommandsGrid.SelectedItem=$script:c.CommandsGrid.Items | Where-Object id -eq 'b' | Select-Object -First 1 }
         'new' { Click 'NewCommandButton' }
     }
     Assert ($script:revision -eq 2 -and $script:cfg.commands.Count -eq 3) "放弃草稿后未重载最新配置：$navigation"
@@ -157,6 +158,25 @@ foreach ($navigation in @('select','new')) {
         Assert ($built.commands[1].script -eq 'echo external' -and $built.commands[2].extra -eq '保留') '保存覆盖外部命令或扩展字段'
     }
 }
+
+# 切换列表选择不得弹窗；每个对象各自保留草稿，切回时恢复。
+$script:discardCalls=0
+Reset-Editor $initialConfig 80 1
+Load-Editor $script:cfg.commands[0]
+$script:c.CommandName.Text='命令 A 草稿'
+$script:c.CommandsGrid.SelectedItem=$script:c.CommandsGrid.Items | Where-Object id -eq 'b' | Select-Object -First 1
+Assert ($script:discardCalls -eq 0) '切换列表选择仍要求确认放弃'
+Assert ($script:c.CommandName.Text -eq 'B' -and $script:drafts.ContainsKey('1/a') -and $script:pageSelections[1].id -eq 'b') '切换命令未保留上一个对象的草稿'
+Assert ($script:c.CommandsTab.Header -match '草稿') '有草稿的标签页没有标记'
+$row=$script:c.CommandsGrid.Items | Where-Object id -eq 'a' | Select-Object -First 1
+Assert ($row.displaySubline -match '草稿') '列表行没有标记草稿'
+$script:c.CommandName.Text='命令 B 草稿'
+$script:c.CommandsGrid.SelectedItem=$script:c.CommandsGrid.Items | Where-Object id -eq 'a' | Select-Object -First 1
+Assert ($script:c.CommandName.Text -eq '命令 A 草稿' -and $script:dirty) '切回对象未恢复其独立草稿'
+$script:c.CommandsGrid.SelectedItem=$script:c.CommandsGrid.Items | Where-Object id -eq 'b' | Select-Object -First 1
+Assert ($script:c.CommandName.Text -eq '命令 B 草稿') '多个对象的草稿互相覆盖'
+Discard-CurrentDraft
+Assert (-not $script:drafts.ContainsKey('1/b') -and $script:drafts.ContainsKey('1/a')) '显式放弃没有只清理当前对象的草稿'
 
 # 页面切换保留原始草稿，连尚未完成的数字输入也不能丢失；外部变更不能自动解除冲突。
 Reset-Editor $initialConfig 3 0
@@ -247,13 +267,57 @@ Assert (($script:sent.config.commands | Where-Object id -eq 'a').name -eq 'A') '
 $script:c.WorkspaceTabs.SelectedIndex=1
 Assert ($script:revision -eq 40 -and $script:c.CommandScript.Text -eq 'echo library draft') '同一命令的两个编辑入口绕过版本冲突'
 
+# 字段错误就近显示：红框和提示定位到具体输入，继续输入后自动清除。
+Reset-Editor $initialConfig 75 0
+$script:c.PlanModeDrill.IsChecked=$true
+Click 'QuickCustom'
+$rejected=$false
+try { $null=Build-Config } catch { $rejected=$_.Exception.Message -match '请输入要执行的命令' }
+Assert ($rejected -and $script:c.InlineScript.ToolTip -match '请输入要执行的命令' -and $script:errorField -eq $script:c.InlineScript) '命令为空时错误没有就近显示'
+$script:c.InlineScript.Text='echo ok'
+Assert (-not $script:c.InlineScript.ToolTip -and -not $script:errorField) '继续输入后字段错误没有清除'
+
+# 任务列表：按下次执行排序、显示下次时间与状态点，行内开关和右键菜单可直接操作。
+Assert ($script:c.PlanMenuRun -and $script:c.PlanMenuToggle -and $script:c.PlanMenuDelete) '任务列表右键菜单未加载'
+$planConfig=Copy-Value $initialConfig
+$planConfig.plans=@([PSCustomObject]@{id='p1';name='任务一';targetType='command';targetId='a';type='daily';time='09:00:00';enabled=$true;testMode=$true})
+Reset-Editor $planConfig 100 0
+$script:state.plans=@(
+    [PSCustomObject]@{id='late';name='后执行';enabled=$true;nextAt=[long]200;displayEnabled='已启用';displayNext='明天 10:00';displayMode='演练';displayResult='—';displayType='每天 10:00:00';displayDot='on'},
+    [PSCustomObject]@{id='soon';name='先执行';enabled=$true;nextAt=[long]100;displayEnabled='已启用';displayNext='今天 09:00';displayMode='实际';displayResult='—';displayType='每天 09:00:00';displayDot='on'},
+    [PSCustomObject]@{id='off';name='停用';enabled=$false;nextAt=[long]50;displayEnabled='已停用';displayNext='已停用';displayMode='演练';displayResult='—';displayType='每天 08:00:00';displayDot='off'})
+Refresh-Plans
+Assert ((@($script:c.PlansGrid.Items | ForEach-Object id) -join ',') -eq 'soon,late,off') '任务列表没有按下次执行排序'
+$soon=$script:c.PlansGrid.Items | Where-Object id -eq 'soon' | Select-Object -First 1
+Assert ($soon.displayLine -match '今天 09:00' -and $soon.displayDot -eq 'on') '任务行没有显示下次执行或状态点'
+$sentBefore=$script:sent
+Toggle-PlanEnabled $script:state.plans[1]
+Assert ($script:sent.action -eq 'setPlanEnabled' -and $script:sent.planId -eq 'soon' -and $script:sent.enabled -eq $false -and $script:planTogglePending) '行内开关没有提交启用状态'
+Receive-Result ([PSCustomObject]@{requestId=$script:sent.requestId;action='setPlanEnabled';success=$true;message='任务已停用。'})
+Assert (-not $script:planTogglePending) '启停响应后开关仍被锁定'
+# 正在编辑同一任务时，行内开关改的是表单里的“保存后启用”，不产生版本冲突。
+Reset-Editor $planConfig 101 0
+Load-Editor $script:planConfig.plans[0]
+$script:c.PlanName.Text='改过的任务'
+$wasEnabled=[bool]$script:c.PlanEnabled.IsChecked
+$script:sent=$null
+Toggle-PlanEnabled ([PSCustomObject]@{id='p1';enabled=$true;name='任务一'})
+Assert ($script:c.PlanEnabled.IsChecked -ne $wasEnabled -and -not $script:sent -and $script:dirty) '编辑同一任务时的行内开关没有改到表单'
+
 # 新任务可在本页创建命令，任务与命令一起保存；重复构建不能产生重复命令。
 Reset-Editor $initialConfig 7 0
 Click 'QuickShutdown'; Click 'After30'
+$rejected=$false
+try { $null=Build-Config } catch { $rejected=$_.Exception.Message -match '执行方式' }
+Assert $rejected '新建任务未选择执行方式仍可保存'
+Assert ($script:c.PlanModeActual.ToolTip -match '执行方式' -and $script:errorField -eq $script:c.PlanModeActual) '执行方式错误没有就近显示'
+$script:c.PlanModeDrill.IsChecked=$true
 $built=Build-Config
-Assert ($built.plans.Count -eq 1 -and $built.commands.Count -eq 3 -and $built.plans[0].enabled -and $built.plans[0].testMode -and $built.plans[0].inlineCommand) '快捷任务的默认启用、测试模式或原子配置不正确'
+Update-PlanSummary
+Assert ($built.plans.Count -eq 1 -and $built.commands.Count -eq 3 -and $built.plans[0].enabled -and $built.plans[0].testMode -eq $true -and $built.plans[0].inlineCommand) '快捷任务的默认启用、演练模式或原子配置不正确'
+Assert ($script:c.PlanSummary.Text -match '演练' -and $script:c.PlanModeHint.Text -match '不会执行 关机') '演练摘要没有说明关机不会执行'
 $quickCommand=$built.commands | Where-Object id -eq $built.plans[0].targetId
-Assert ($quickCommand.script -eq 'shutdown /s /t 60' -and $quickCommand.skipOnTest -and $built.plans[0].name -match '关机.*30') '预设、测试跳过标记或自动命名不正确'
+Assert ($quickCommand.script -eq 'shutdown /s /t 60' -and $quickCommand.skipOnTest -and $built.plans[0].name -match '关机.*30') '预设、演练跳过标记或自动命名不正确'
 Assert (([DateTime]::Parse($built.plans[0].at) - [DateTime]::Now).TotalMinutes -gt 29) '分钟快捷选项未正确换算为绝对时间'
 Update-State (State-For $built 8)
 # 模拟已成功保存后再次载入，后续编辑复用同一条命令且保留扩展字段。
@@ -303,6 +367,7 @@ $built=Build-Config
 Assert ($built.flows[0].steps.Count -eq 3 -and $built.flows[0].steps[2].delaySec -eq 45) '流程跨页草稿或一步保存丢失步骤编辑'
 # 使用生产点击事件验证新入口、选中内容、保存状态及按任务定位结果的完整往返。
 Reset-Editor $initialConfig 70 0
+$script:c.PlanModeDrill.IsChecked=$true
 Click 'QuickLibrary'; $script:c.TargetPicker.SelectedValue='b'; Click 'QuickLibrary'
 Assert ($script:c.TargetType.SelectedIndex -eq 0 -and $script:c.TargetPicker.SelectedValue -eq 'b') '再次点击已有命令入口清空了选择'
 Click 'QuickFlow'
@@ -313,11 +378,11 @@ $resultState=State-For $resultConfig 71
 $planId=$resultConfig.plans[0].id
 $resultState.tasks.runs=@(
     [PSCustomObject]@{id='other';planId='other';name=$resultConfig.plans[0].name;plannedAt=1;steps=@();displayStatus='其他任务'},
-    [PSCustomObject]@{id='mine';planId=$planId;name=$resultConfig.plans[0].name;plannedAt=1;steps=@();displayStatus='测试跳过'}
+    [PSCustomObject]@{id='mine';planId=$planId;name=$resultConfig.plans[0].name;plannedAt=1;steps=@();displayStatus='演练跳过，模拟成功'}
 )
 Reset-Editor $resultConfig 71 0; Update-State $resultState; Load-Editor $script:cfg.plans[0]
 $script:c.PlanName.Text='查看结果前的草稿'
-Assert ($script:c.ResultsButton.IsEnabled -and -not $script:c.TestButton.IsEnabled -and $script:c.SaveState.Text -eq '有未保存的修改' -and $script:c.TestButton.ToolTip -match '先保存') '草稿状态或运行禁用原因不明确'
+Assert ($script:c.ResultsButton.IsEnabled -and $script:c.TestButton.IsEnabled -and $script:c.SaveState.Text -eq '有未保存的修改' -and $script:c.TestButton.ToolTip -match '当前草稿') '草稿状态、草稿运行或禁用原因不明确'
 Click 'ResultsButton'
 Assert ($script:page -eq 3 -and $script:c.RunsGrid.SelectedItem.id -eq 'mine') '查看结果选中了同名的其他任务'
 $script:c.WorkspaceTabs.SelectedIndex=0

@@ -3,7 +3,7 @@ $script:cfg = $null; $script:state = $null; $script:configuration = $null
 $script:loading = $true; $script:dirty = $false; $script:pending = $false; $script:ownSave = $false
 $script:revision = 0; $script:configToken = ''; $script:editId = ''; $script:page = 0
 $script:steps = @(); $script:stepIndex = -1; $script:stepDirty = $false; $script:quitting = $false
-$script:drafts = @{}; $script:pageSelections = @{}; $script:draftId = ''; $script:inlineName = ''; $script:planCommandId = ''; $script:plansToken = ''
+$script:drafts = @{}; $script:pageSelections = @{}; $script:draftId = ''; $script:inlineName = ''; $script:planCommandId = ''; $script:plansToken = ''; $script:errorField = $null; $script:planTogglePending = $false; $script:rebaseOnState = $false; $script:rebaseBaseToken = ''
 $script:pausePending=$false; $script:pauseChanged=$false; $script:pauseBaseToken=''
 $script:requests=@{}
 $script:runDetails=@{}; $script:detailRequests=@{}
@@ -40,8 +40,10 @@ function Set-SaveState([ValidateSet('editing','saving','syncing','saved')][strin
     $script:dirty=$value -eq 'editing'
 }
 function Rebase-Drafts($drafts,[string]$baseToken,$config,[string]$token,[int]$revision) {
-    foreach ($page in @($drafts.Keys)) {
-        $draft=$drafts[$page]
+    foreach ($key in @($drafts.Keys)) {
+        $draft=$drafts[$key]
+        # 草稿键为「页面/对象 ID」；JSON 页（4）不参与图形配置的版本推进。
+        $page=[int](([string]$key -split '/')[0])
         if ($page -eq 4 -or $draft.token -ne $baseToken) { continue }
         $collection=@('plans','commands','flows')[$page]
         $before=@($draft.cfg.$collection | Where-Object id -eq $draft.id) | ConvertTo-Json -Depth 80 -Compress

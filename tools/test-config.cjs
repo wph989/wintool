@@ -45,6 +45,9 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.throws(() => parseWindowAction({ action: 'runNow', taskId: 'p' }), /标识/);
     assert.throws(() => parseWindowAction({ requestId: 'a', action: 'runNow', planId: 'p' }), /版本/);
     assert.equal(parseWindowAction({ requestId: 'a', action: 'runNow', planId: 'p', revision: store.revision }).planId, 'p');
+    assert.equal(parseWindowAction({ requestId: 'a', action: 'setPlanEnabled', planId: 'p', enabled: false, revision: 1 }).enabled, false);
+    assert.throws(() => parseWindowAction({ requestId: 'a', action: 'setPlanEnabled', planId: 'p', revision: 1 }), /布尔/);
+    assert.throws(() => parseWindowAction({ requestId: 'a', action: 'setPlanEnabled', planId: 'p', enabled: true }), /版本/);
     console.log('通过：配置版本边界、写盘期间外部修改、最新字段更新、失败保护、无效 JSON 修复及请求校验。');
   } finally { store.dispose(); }
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => check.cleanup());

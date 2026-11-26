@@ -57,6 +57,6 @@
 
 布局：`assets/workspace.xaml`；界面装配与草稿：`assets/ui.ps1`、`ui-state.ps1`、`ui-editors.ps1`、`ui-events.ps1`、`ui-transport.ps1`、`ui-view.ps1`；窗口启动与消息：`src/core/window.ts`；配置存取：`src/core/config.ts`；任务校验、调度、执行和历史：`src/modules/tasks/`。
 
-`tools/test-ui.ps1` 使用独立 APPDATA 并暂停自动调度，验证五页签、五类计划、原生秒级时间、命令库、流程、JSON 扩展字段、真实测试执行、运行历史、1000 × 720 布局、收起唤回和正常退出；前置布局回归覆盖 500/600/720/820px。加 `-Packaged` 会在独立目录复制 `dist/WinTool.exe` 验证内嵌资源。当前截图使用同一隔离数据目录和真实 WPF 窗口生成。
+`tools/test-ui.ps1` 使用独立 APPDATA 并暂停自动调度，验证五页签、五类计划、原生秒级时间、命令库、流程、JSON 扩展字段、演练执行、运行历史、1000 × 720 布局、收起唤回和正常退出；前置布局回归覆盖 500/600/720/820px 高度。加 `-Packaged` 会在独立目录复制 `dist/WinTool.exe` 验证内嵌资源。当前截图使用同一隔离数据目录和真实 WPF 窗口生成。
 
 运行和打包命令见 [运行 UI 与打包 exe](RUN-AND-PACKAGE.md)。`ui-preview/` 中的 HTML 是此前原型，不代表当前实际窗口。
