@@ -47,8 +47,9 @@ foreach ($id in @('PlanName','RelativeValue','InlineScript','InlineCwd','InlineC
         Dirty
     })
 }
-foreach ($id in @('StepDelay','StepRetries','StepRetrySeconds','StepTimeout')) { $script:c[$id].Add_TextChanged({ if (-not $script:loading) { $script:stepDirty = $true; Dirty } }) }
-foreach ($id in @('StepCommand','StepFailure')) { $script:c[$id].Add_SelectionChanged({ if (-not $script:loading) { $script:stepDirty = $true; Dirty } }) }
+# 步骤字段统一标脏；「执行选项」标题重建是幂等的小操作，不必再维护一份字段清单。
+foreach ($id in @('StepDelay','StepRetries','StepRetrySeconds','StepTimeout')) { $script:c[$id].Add_TextChanged({ if (-not $script:loading) { $script:stepDirty = $true; Dirty; Update-StepOptions } }) }
+foreach ($id in @('StepCommand','StepFailure')) { $script:c[$id].Add_SelectionChanged({ if (-not $script:loading) { $script:stepDirty = $true; Dirty; Update-StepOptions } }) }
 foreach ($id in @('TargetPicker','MissedPolicy','PlanFailure','CommandShell','InlineShell','RelativeUnit')) { $script:c[$id].Add_SelectionChanged({ Dirty }) }
 foreach ($id in @('PlanEnabled','PlanModeActual','PlanModeDrill','CommandSkipTest','InlineSkipTest','Week0','Week1','Week2','Week3','Week4','Week5','Week6')) { $script:c[$id].Add_Click({ Dirty }) }
 $script:c.TaskDate.Add_SelectedDateChanged({ if (-not $script:loading) { $script:c.TaskDate.Tag=$true }; Dirty })
@@ -192,6 +193,11 @@ foreach ($id in @('ShutdownPresetButton','RestartPresetButton')) {
 }
 $script:c.RobocopyButton.Add_Click({ $script:c.CommandCodes.Text = '0, 1, 2, 3, 4, 5, 6, 7' })
 $script:c.SaveButton.Add_Click({ Save-Current })
+$script:c.FormatJsonButton.Add_Click({
+    if ($script:pending -or $script:ownSave) { return }
+    Send-Action 'formatJson' $null '' $script:c.JsonEditor.Text $script:revision
+    Feedback '正在格式化配置…'
+})
 $script:c.ReloadButton.Add_Click({ if (Confirm-Discard) { Discard-CurrentDraft; $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''; Update-State @{ tasks=$script:state; configuration=$script:configuration }; Feedback '已重新载入。' } })
 $script:c.DiscardDraftButton.Add_Click({
     if ($script:pending -or $script:ownSave) { return }

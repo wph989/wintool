@@ -7,6 +7,7 @@
     if ($extra) { foreach ($key in $extra.Keys) { $message[$key]=$extra[$key] } }
     # 每个响应只使用发出请求时的上下文，随后换选对象不会改变确认目标。
     $script:requests[$requestId]=@{ action=$action; id=$id; revision=$revision; baseToken=$script:configToken; editId=$(if ($action -eq 'saveEntity') { $config.id } else { '' })
+        text=$text
         isCurrent=$(if ($action -eq 'deleteEntity' -and $null -ne $config) { [string]$config.kind -eq @('plan','command','flow')[$script:page] -and [string]$config.id -eq $script:editId } else { $false })
         edit=$(if ($action -in @('saveEntity','previewDraft','runDraft','deleteEntity')) { $config } else { $null }); extra=$extra }
     Write-Message $message
@@ -43,6 +44,12 @@ function Receive-Result($message) {
                         if ($message.success) { Set-SaveState 'syncing'; $script:saveBaseToken=$request.baseToken; if ($message.action -ne 'saveJson') { $script:editId=$request.editId } }
                         else { Set-SaveState 'editing' }
                         Update-Buttons
+                    }
+                    if ($message.action -eq 'formatJson' -and $message.success) {
+                        # 只在 JSON 文本未被继续修改时替换；格式化结果仍是草稿，保存后才生效。
+                        if ($script:page -eq 4 -and $script:c.JsonEditor.Text -eq [string]$request.text) {
+                            $script:c.JsonEditor.Text=[string]$message.data
+                        }
                     }
                     if ($message.action -in @('previewRun','previewDraft','previewDirect') -and $message.success) {
                         if ($message.action -eq 'previewRun') {

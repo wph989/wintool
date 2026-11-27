@@ -44,6 +44,12 @@ function State-For($config,[int]$revision) {
         configuration=[PSCustomObject]@{ revision=$revision; text=(@{modules=@{tasks=$config}} | ConvertTo-Json -Depth 80); error='' }
     }
 }
+function Present-Plan($plan,[long]$nextAt,[string]$next,[string]$type,[string]$dot='on') {
+    # 只覆盖与排序/显示相关的字段，其余来自任务配置，避免两处字面量漂移。
+    [PSCustomObject]@{id=$plan.id;name=$plan.name;enabled=$plan.enabled;nextAt=$nextAt
+        displayEnabled=$(if ($plan.enabled) { '已启用' } else { '已停用' });displayNext=$next
+        displayMode=$(if ($plan.testMode) { '演练' } else { '实际' });displayResult='';displayType=$type;displayDot=$dot}
+}
 function Reset-Editor($config,[int]$revision,[int]$page=1) {
     $script:dirty=$false; $script:pending=$false; $script:ownSave=$false; $script:configToken=''; $script:editId=''; $script:page=$page
     $script:drafts=@{}; $script:pageSelections=@{}; $script:plansToken=''; $script:requests=@{}; $script:runDetails=@{}; $script:detailRequests=@{}
@@ -238,6 +244,7 @@ foreach ($change in @('root','module','invalid')) {
 Reset-Editor $initialConfig 5 0
 Click 'QuickCustom'; $script:c.InlineScript.Text='echo draft task'
 $script:c.WorkspaceTabs.SelectedIndex=1
+Click 'NewCommandButton'
 $script:c.CommandName.Text='新建可复用命令'; $script:c.CommandScript.Text='echo library'
 Save-Current; Receive-Save $true
 Update-State (State-For $script:sent.config 6)
@@ -283,9 +290,9 @@ $planConfig=Copy-Value $initialConfig
 $planConfig.plans=@([PSCustomObject]@{id='p1';name='任务一';targetType='command';targetId='a';type='daily';time='09:00:00';enabled=$true;testMode=$true})
 Reset-Editor $planConfig 100 0
 $script:state.plans=@(
-    [PSCustomObject]@{id='late';name='后执行';enabled=$true;nextAt=[long]200;displayEnabled='已启用';displayNext='明天 10:00';displayMode='演练';displayResult='—';displayType='每天 10:00:00';displayDot='on'},
-    [PSCustomObject]@{id='soon';name='先执行';enabled=$true;nextAt=[long]100;displayEnabled='已启用';displayNext='今天 09:00';displayMode='实际';displayResult='—';displayType='每天 09:00:00';displayDot='on'},
-    [PSCustomObject]@{id='off';name='停用';enabled=$false;nextAt=[long]50;displayEnabled='已停用';displayNext='已停用';displayMode='演练';displayResult='—';displayType='每天 08:00:00';displayDot='off'})
+    Present-Plan ([PSCustomObject]@{id='late';name='后执行';enabled=$true;testMode=$true}) 200 '明天 10:00' '每天 10:00'
+    Present-Plan ([PSCustomObject]@{id='soon';name='先执行';enabled=$true;testMode=$false}) 100 '今天 09:00' '每天 09:00'
+    Present-Plan ([PSCustomObject]@{id='off';name='停用';enabled=$false;testMode=$true}) 50 '已停用' '每天 08:00' 'off')
 Refresh-Plans
 Assert ((@($script:c.PlansGrid.Items | ForEach-Object id) -join ',') -eq 'soon,late,off') '任务列表没有按下次执行排序'
 $soon=$script:c.PlansGrid.Items | Where-Object id -eq 'soon' | Select-Object -First 1
@@ -303,6 +310,19 @@ $wasEnabled=[bool]$script:c.PlanEnabled.IsChecked
 $script:sent=$null
 Toggle-PlanEnabled ([PSCustomObject]@{id='p1';enabled=$true;name='任务一'})
 Assert ($script:c.PlanEnabled.IsChecked -ne $wasEnabled -and -not $script:sent -and $script:dirty) '编辑同一任务时的行内开关没有改到表单'
+
+# 首次进入页面时自动选中列表首项：任务按下次执行时间，而不是配置顺序。
+$autoConfig=Copy-Value $planConfig
+$autoConfig.plans=@(
+    [PSCustomObject]@{id='p1';name='任务一';targetType='command';targetId='a';type='daily';time='09:00:00';enabled=$true;testMode=$true},
+    [PSCustomObject]@{id='p2';name='任务二';targetType='command';targetId='b';type='daily';time='08:00:00';enabled=$true;testMode=$false})
+Reset-Editor $autoConfig 102 0
+$script:state.plans=@(
+    Present-Plan $autoConfig.plans[0] 200 '明天 09:00' '每天 09:00'
+    Present-Plan $autoConfig.plans[1] 100 '今天 08:00' '每天 08:00')
+$script:pageSelections=@{}; $script:editId=''; $script:cfg=$script:state.config
+Restore-Page
+Assert ($script:editId -eq 'p2' -and $script:c.PlanName.Text -eq '任务二') '首次进入任务页没有选中最近执行的任务'
 
 # 新任务可在本页创建命令，任务与命令一起保存；重复构建不能产生重复命令。
 Reset-Editor $initialConfig 7 0

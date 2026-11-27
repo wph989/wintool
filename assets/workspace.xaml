@@ -16,6 +16,10 @@
     <Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Ink}"/></Style>
     <Style x:Key="Caption" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Muted}"/>
       <Setter Property="Margin" Value="0,0,0,7"/><Setter Property="FontSize" Value="12"/></Style>
+    <!-- 命令库与执行流程共用两行列表：名称加粗，副行给出执行内容摘要。 -->
+    <DataTemplate x:Key="RowTemplate"><StackPanel Margin="0,10"><TextBlock Text="{Binding displayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding displaySubline}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/></StackPanel></DataTemplate>
+    <Style x:Key="EmptyHint" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="TextAlignment" Value="Center"/>
+      <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="LineHeight" Value="22"/><Setter Property="IsHitTestVisible" Value="False"/></Style>
     <Style x:Key="SectionTitle" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/><Setter Property="Margin" Value="0,0,0,12"/></Style>
     <Style TargetType="Button">
       <Setter Property="Padding" Value="14,7"/><Setter Property="MinHeight" Value="34"/>
@@ -80,8 +84,8 @@
     <Style TargetType="CheckBox"><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
     <!-- 原生 DateTimePicker 将整项时刻放在一个控件中，避免时、分、秒分开选择。 -->
     <Style x:Key="TimeInput" TargetType="wfi:WindowsFormsHost">
-      <Setter Property="Width" Value="180"/><Setter Property="Height" Value="34"/>
-      <Setter Property="FontSize" Value="18"/>
+      <Setter Property="Width" Value="160"/><Setter Property="Height" Value="34"/>
+      <Setter Property="FontSize" Value="14"/>
       <Setter Property="FontFamily" Value="Segoe UI"/>
     </Style>
     <!-- 时长用独立的天/时/分/秒选择器，文本仅作存储，避免将时长误当成一天内的时刻。 -->
@@ -140,29 +144,25 @@
     </Style>
   </Window.Resources>
   <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="80"/><ColumnDefinition/></Grid.ColumnDefinitions>
-    <Border Background="{StaticResource CanvasAlt}" BorderBrush="{StaticResource Hairline}" BorderThickness="0,0,1,0">
-      <StackPanel Margin="6,20,6,0"><Image x:Name="BrandIcon" Width="32" Height="32"/>
-        <TextBlock Text="WinTool" HorizontalAlignment="Center" Margin="0,8,0,28" FontWeight="SemiBold"/>
-        <TextBlock Text="◷" FontSize="28" HorizontalAlignment="Center" Foreground="{StaticResource Focus}"/>
-        <TextBlock Text="定时任务" HorizontalAlignment="Center" Margin="0,8" FontSize="12"/></StackPanel>
-    </Border>
-    <Grid Grid.Column="1">
       <Grid.RowDefinitions><RowDefinition Height="70"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="30"/><RowDefinition Height="54"/></Grid.RowDefinitions>
       <DockPanel Margin="22,0" VerticalAlignment="Center">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><TextBlock x:Name="PermissionLabel" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,14,0"/>
           <Button x:Name="PauseButton" Content="暂停计划"/><Button x:Name="AbortShutdownButton" Content="取消系统关机" Margin="8,0,0,0"/></StackPanel>
-        <StackPanel><StackPanel Orientation="Horizontal"><TextBlock Text="定时任务" FontSize="23" FontWeight="SemiBold"/>
-          <!-- 暂停影响所有任务，紧邻标题常驻显示，避免用户保存后才发现计划不会触发。 -->
-          <Border x:Name="SchedulerBadge" Background="{StaticResource Selected}" CornerRadius="4" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center"><TextBlock x:Name="SchedulerStatus" Text="正在连接" FontSize="12"/></Border>
-        </StackPanel><TextBlock x:Name="StatusLabel" Foreground="{StaticResource Muted}" Margin="0,4,0,0"/></StackPanel>
+        <!-- 品牌与当前工具只出现一次；去掉只含重复标题的 80px 侧栏，把宽度让给任务与表单。 -->
+        <StackPanel Orientation="Horizontal">
+          <Image x:Name="BrandIcon" Width="30" Height="30" Margin="0,0,12,0" VerticalAlignment="Center"/>
+          <StackPanel VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><TextBlock Text="定时任务" FontSize="23" FontWeight="SemiBold"/>
+            <!-- 暂停影响所有任务，紧邻标题常驻显示，避免用户保存后才发现计划不会触发。 -->
+            <Border x:Name="SchedulerBadge" Background="{StaticResource Selected}" CornerRadius="4" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center"><TextBlock x:Name="SchedulerStatus" Text="正在连接" FontSize="12"/></Border>
+          </StackPanel><TextBlock x:Name="StatusLabel" Foreground="{StaticResource Muted}" Margin="0,4,0,0"/></StackPanel>
+        </StackPanel>
       </DockPanel>
       <Border x:Name="ConfigNotice" Grid.Row="1" Margin="22,0,22,8" Padding="12,8" Background="{StaticResource WarningSurface}" Visibility="Collapsed">
         <TextBlock x:Name="ConfigNoticeText" TextWrapping="Wrap" Foreground="{StaticResource Warning}"/>
       </Border>
       <TabControl x:Name="WorkspaceTabs" Grid.Row="2" Margin="22,0,22,0" BorderThickness="0" Background="White">
         <TabItem Header="任务" x:Name="PlansTab"><Grid Margin="0,14,0,0">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="22"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="280"/><ColumnDefinition Width="22"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <Border Background="{StaticResource CanvasAlt}" CornerRadius="8" Padding="12"><Grid>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Button x:Name="NewPlanButton" Content="＋ 新建任务(_N)" Style="{StaticResource Primary}" HorizontalContentAlignment="Stretch" ToolTip="新建任务（Ctrl+N）"/>
@@ -259,10 +259,13 @@
             </StackPanel></ScrollViewer>
           </Grid>
         </Grid></TabItem>
-        <TabItem Header="命令库" x:Name="CommandsTab"><Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="22"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <TabItem Header="命令库" x:Name="CommandsTab"><Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="280"/><ColumnDefinition Width="22"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <Border Background="{StaticResource CanvasAlt}" CornerRadius="8" Padding="12"><DockPanel>
             <StackPanel DockPanel.Dock="Top"><Button x:Name="NewCommandButton" Content="＋ 新建命令(_N)" Style="{StaticResource Primary}" ToolTip="新建命令（Ctrl+N）"/><UniformGrid Columns="2" Margin="0,8,0,12"><Button x:Name="ShutdownPresetButton" Content="关机预设" Margin="0,0,4,0"/><Button x:Name="RestartPresetButton" Content="重启预设" Margin="4,0,0,0"/></UniformGrid></StackPanel>
-            <DataGrid x:Name="CommandsGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="None" Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="Disabled"><DataGrid.Columns><DataGridTemplateColumn Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Margin="0,10"><TextBlock Text="{Binding name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding displaySubline}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn></DataGrid.Columns></DataGrid>
+            <Grid>
+              <DataGrid x:Name="CommandsGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="None" Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="Disabled"><DataGrid.Columns><DataGridTemplateColumn Width="*" CellTemplate="{StaticResource RowTemplate}"/></DataGrid.Columns></DataGrid>
+              <TextBlock x:Name="CommandsEmpty" Style="{StaticResource EmptyHint}" Text="还没有可复用命令。&#x0a;在右侧填写并保存，&#x0a;之后可在任务和流程中选择。"/>
+            </Grid>
           </DockPanel></Border>
           <ScrollViewer x:Name="CommandScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,10,12">
             <TextBlock Text="可复用命令" FontSize="20" FontWeight="SemiBold"/><TextBlock Text="保存后可用于多个任务和流程" Foreground="{StaticResource Muted}" Margin="0,5,0,18"/>
@@ -275,9 +278,12 @@
             </StackPanel></Expander>
           </StackPanel></ScrollViewer>
         </Grid></TabItem>
-        <TabItem Header="执行流程" x:Name="FlowsTab"><Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="22"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <TabItem Header="执行流程" x:Name="FlowsTab"><Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="280"/><ColumnDefinition Width="22"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <Border Background="{StaticResource CanvasAlt}" CornerRadius="8" Padding="12"><DockPanel><Button x:Name="NewFlowButton" DockPanel.Dock="Top" Content="＋ 新建流程(_N)" Style="{StaticResource Primary}" Margin="0,0,0,12" ToolTip="新建流程（Ctrl+N）"/>
-            <DataGrid x:Name="FlowsGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" Background="Transparent" BorderThickness="0" HeadersVisibility="None" HorizontalScrollBarVisibility="Disabled"><DataGrid.Columns><DataGridTextColumn Header="流程名称" Binding="{Binding displayName}" Width="*"/></DataGrid.Columns></DataGrid>
+            <Grid>
+              <DataGrid x:Name="FlowsGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" Background="Transparent" BorderThickness="0" HeadersVisibility="None" HorizontalScrollBarVisibility="Disabled"><DataGrid.Columns><DataGridTemplateColumn Width="*" CellTemplate="{StaticResource RowTemplate}"/></DataGrid.Columns></DataGrid>
+              <TextBlock x:Name="FlowsEmpty" Style="{StaticResource EmptyHint}" Text="还没有执行流程。&#x0a;新建流程后添加命令，&#x0a;再到任务页安排时间。"/>
+            </Grid>
           </DockPanel></Border>
           <ScrollViewer x:Name="FlowScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,10,12">
           <TextBlock Text="顺序执行流程" FontSize="20" FontWeight="SemiBold"/><TextBlock Text="按顺序添加命令，最后统一保存" Foreground="{StaticResource Muted}" Margin="0,5,0,18"/>
@@ -289,20 +295,31 @@
             <DataGridTextColumn Header="顺序" Binding="{Binding order}" Width="50"/><DataGridTextColumn Header="命令" Binding="{Binding name}" Width="*"/><DataGridTextColumn Header="间隔秒" Binding="{Binding delaySec}" Width="65"/><DataGridTextColumn Header="重试" Binding="{Binding maxRetries}" Width="55"/><DataGridTextColumn Header="超时秒" Binding="{Binding timeoutSec}" Width="65"/><DataGridTextColumn Header="失败后" Binding="{Binding displayFailure}" Width="85"/></DataGrid.Columns></DataGrid>
           <StackPanel Orientation="Horizontal" Margin="0,8,0,12"><Button x:Name="NewStepButton" Content="＋ 添加命令(_A)"/><Button x:Name="RemoveStepButton" Content="移除步骤(_D)" Margin="8,0,0,0" ToolTip="从流程中移除所选步骤（Delete）"/><Button x:Name="StepUpButton" Content="上移" Margin="8,0,0,0"/><Button x:Name="StepDownButton" Content="下移" Margin="8,0,0,0"/></StackPanel>
           <TextBlock x:Name="StepHeading" Text="添加命令后编辑步骤，所有修改随流程一起保存" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
-          <UniformGrid x:Name="StepEditor" Columns="3"><StackPanel Margin="0,0,12,10"><TextBlock Text="命令" Style="{StaticResource Caption}"/><ComboBox x:Name="StepCommand" SelectedValuePath="Tag"></ComboBox></StackPanel>
-            <StackPanel Margin="0,0,12,10"><TextBlock Text="距上一步结束" Style="{StaticResource Caption}"/><TextBox x:Name="StepDelay" Style="{StaticResource DurationInput}" Text="0"/></StackPanel>
-            <StackPanel Margin="0,0,0,10"><TextBlock Text="最大重试次数" Style="{StaticResource Caption}"/><TextBox x:Name="StepRetries" Text="0"/></StackPanel>
-            <StackPanel Margin="0,0,12,0"><TextBlock Text="重试间隔" Style="{StaticResource Caption}"/><TextBox x:Name="StepRetrySeconds" Style="{StaticResource DurationInput}" Text="30"/></StackPanel>
-            <StackPanel Margin="0,0,12,0"><TextBlock Text="超时（0 为不限时）" Style="{StaticResource Caption}"/><TextBox x:Name="StepTimeout" Style="{StaticResource DurationInput}" Text="180"/></StackPanel>
-            <StackPanel><TextBlock Text="最终失败后" Style="{StaticResource Caption}"/><ComboBox x:Name="StepFailure"><ComboBoxItem Content="终止流程"/><ComboBoxItem Content="跳过继续"/></ComboBox></StackPanel>
-          </UniformGrid>
+          <StackPanel x:Name="StepEditor" Visibility="Collapsed">
+            <!-- 常规编排只需命令和等待时间；重试、超时、失败处理收进执行选项。 -->
+            <Grid Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Text="命令" Style="{StaticResource Caption}"/><ComboBox x:Name="StepCommand" SelectedValuePath="Tag"></ComboBox></StackPanel>
+              <StackPanel Grid.Column="2"><TextBlock Text="距上一步结束" Style="{StaticResource Caption}"/><TextBox x:Name="StepDelay" Style="{StaticResource DurationInput}" Text="0"/></StackPanel>
+            </Grid>
+            <Expander x:Name="StepAdvanced" Header="执行选项">
+              <UniformGrid Columns="2" Margin="0,10,0,0">
+                <StackPanel Margin="0,0,12,10"><TextBlock Text="最大重试次数" Style="{StaticResource Caption}"/><TextBox x:Name="StepRetries" Text="0"/></StackPanel>
+                <StackPanel Margin="0,0,0,10"><TextBlock Text="重试间隔" Style="{StaticResource Caption}"/><TextBox x:Name="StepRetrySeconds" Style="{StaticResource DurationInput}" Text="30"/></StackPanel>
+                <StackPanel Margin="0,0,12,0"><TextBlock Text="超时（0 为不限时）" Style="{StaticResource Caption}"/><TextBox x:Name="StepTimeout" Style="{StaticResource DurationInput}" Text="180"/></StackPanel>
+                <StackPanel><TextBlock Text="最终失败后" Style="{StaticResource Caption}"/><ComboBox x:Name="StepFailure"><ComboBoxItem Content="终止流程"/><ComboBoxItem Content="跳过继续"/></ComboBox></StackPanel>
+              </UniformGrid>
+            </Expander>
+          </StackPanel>
         </StackPanel></ScrollViewer></Grid></TabItem>
         <TabItem Header="运行历史" x:Name="HistoryTab"><Grid Margin="0,14,0,0"><Grid.RowDefinitions><RowDefinition Height="200"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
           <DataGrid x:Name="RunsGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow"><DataGrid.Columns><DataGridTextColumn Header="创建时间" Binding="{Binding displayTime}" Width="180"/><DataGridTextColumn Header="名称" Binding="{Binding name}" Width="*"/><DataGridTextColumn Header="模式" Binding="{Binding displayMode}" Width="80"/><DataGridTextColumn Header="状态" Binding="{Binding displayStatus}" Width="180"/></DataGrid.Columns></DataGrid>
-          <DockPanel Grid.Row="1" Margin="0,10"><Button x:Name="StopRunButton" DockPanel.Dock="Right" Content="停止本次运行"/><TextBlock Text="活动运行全部保留 · 终态补足到 100 条 · 输出正文预算 64 MiB" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/></DockPanel>
+          <DockPanel Grid.Row="1" Margin="0,10"><Button x:Name="StopRunButton" DockPanel.Dock="Right" Content="停止本次运行"/><TextBlock Text="保留最近 100 次运行；活动运行不会被清理。" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/></DockPanel>
           <TextBox x:Name="RunDetails" Grid.Row="2" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" VerticalContentAlignment="Top"/>
         </Grid></TabItem>
-        <TabItem Header="JSON 配置" x:Name="JsonTab"><Grid Margin="0,14,0,0"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions><TextBlock Text="完整配置 · 与图形界面共用校验，保存后生效" Foreground="{StaticResource Muted}" Margin="0,0,0,10"/><TextBox x:Name="JsonEditor" Grid.Row="1" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas" FontSize="14" VerticalContentAlignment="Top" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/></Grid></TabItem>
+        <TabItem Header="JSON 配置" x:Name="JsonTab"><Grid Margin="0,14,0,0"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+          <DockPanel Margin="0,0,0,10"><Button x:Name="FormatJsonButton" DockPanel.Dock="Right" Content="格式化(_F)" ToolTip="按标准缩进整理当前 JSON，保存后生效"/>
+            <TextBlock Text="完整配置 · 与图形界面共用校验，保存后生效" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/></DockPanel>
+          <TextBox x:Name="JsonEditor" Grid.Row="1" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas" FontSize="14" VerticalContentAlignment="Top" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"/></Grid></TabItem>
       </TabControl>
       <TextBlock x:Name="Feedback" Grid.Row="3" Margin="22,6,22,0" Text="正在加载配置…" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
       <Border Grid.Row="4" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Padding="16,7"><DockPanel>
@@ -329,6 +346,5 @@
           <Button x:Name="QuitButton" Content="退出工具箱(_Q)" Style="{StaticResource MenuAction}" Margin="0,4,0,0"/>
         </StackPanel></Border>
       </Popup>
-    </Grid>
   </Grid>
 </Window>

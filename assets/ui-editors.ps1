@@ -108,7 +108,7 @@ function Apply-Draft([string]$key,$draft) {
     }
     if ($script:page -eq 2) {
         $script:steps=@($draft.steps | ForEach-Object { Copy-Value $_ }); $script:stepIndex=$draft.stepIndex
-        Refresh-Steps; $script:c.StepsGrid.SelectedIndex=$script:stepIndex; $script:c.StepEditor.IsEnabled=$script:stepIndex -ge 0
+        Refresh-Steps; $script:c.StepsGrid.SelectedIndex=$script:stepIndex; Sync-StepEditor
     }
     $script:stepDirty=$draft.stepDirty; $script:dirty=$true; $script:loading=$false
     $script:pageSelections[$script:page]=@{ id=$script:editId; draftId=$script:draftId }
@@ -119,16 +119,28 @@ function Apply-Draft([string]$key,$draft) {
     }
     Feedback '已恢复此对象的草稿；可继续编辑，或从“更多操作”放弃草稿。'
 }
+function Sort-Plans($items) {
+    # 已启用且未过期的任务按最近一次执行时间升序；停用、过期任务排在后面。
+    return @($items | Sort-Object @{Expression={ if ($_.enabled -and -not $_.expired) { 0 } else { 1 } }},
+        @{Expression={ if ($_.nextAt -gt 0) { [long]$_.nextAt } else { [long]::MaxValue } }}, @{Expression={ $_.name }})
+}
+function First-Item {
+    # 进入页面时与列表首行保持同一对象：任务按执行顺序，其余按配置顺序。
+    $collection=Current-Collection
+    if (-not $collection) { return $null }
+    if ($collection -eq 'plans') { return (Sort-Plans $script:state.plans | Select-Object -First 1) }
+    return ($script:state.config.$collection | Select-Object -First 1)
+}
 function Restore-Page {
+    $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''
     $selection=$script:pageSelections[$script:page]
     if (-not $selection) {
-        $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''
-        Load-Editor
+        # 首次进入页面时直接选中最近的列表项；没有内容才显示新建表单。
+        Load-Editor (First-Item)
         return
     }
     $key=Draft-Key $script:page $selection.id $selection.draftId
     if ($script:drafts.ContainsKey($key)) { Apply-Draft $key $script:drafts[$key]; return }
-    $script:dirty=$false; $script:cfg=$script:state.config; $script:configToken=''
     $collection=Current-Collection
     $item=if ($collection -and $selection.id) { $script:cfg.$collection | Where-Object id -eq $selection.id | Select-Object -First 1 } else { $null }
     Load-Editor $item
@@ -206,8 +218,13 @@ function Update-Targets([string]$selected = '') {
     $script:c.TargetPicker.Visibility = if ($inline) { 'Collapsed' } else { 'Visible' }
     Update-PlanSummary
 }
+function Compact-Clock([string]$text) {
+    # 秒为 00 时只在摘要里省略；原生选择器和保存内容仍保留完整秒精度。
+    if ($text -match '^(\d{2}:\d{2}):00$') { return $Matches[1] }
+    return $text
+}
 function Schedule-Label {
-    $clock = Read-Clock
+    $clock = Compact-Clock (Read-Clock)
     switch ($script:c.ScheduleType.SelectedIndex) {
         0 { "每天 $clock" }
         1 { if ($script:c.TaskDate.SelectedDate) { $script:c.TaskDate.SelectedDate.ToString('yyyy-MM-dd') + ' ' + $clock } else { '选择日期与时间' } }
@@ -275,10 +292,10 @@ function Update-PlanSummary {
     $id = [string]$script:c.TargetPicker.SelectedValue
     $script:c.TargetDescription.Text = if ($script:c.TargetType.SelectedIndex -eq 1) {
         $flow=$script:cfg.flows | Where-Object id -eq $id | Select-Object -First 1
-        if ($flow) { '依次执行 ' + $flow.steps.Count + ' 条命令 · ' + (($flow.steps | ForEach-Object { $commandId=$_.commandId; ($script:cfg.commands | Where-Object id -eq $commandId | Select-Object -First 1).name }) -join ' → ') } else { '先在“执行流程”中创建流程，再来安排时间；当前草稿会保留。' }
+        if ($flow) { $names=Flow-Names $flow (Command-Map); '依次执行 ' + $flow.steps.Count + ' 条命令 · ' + ($names -join ' → ') } else { '先在“执行流程”中创建流程，再来安排时间；当前草稿会保留。' }
     } elseif ($script:c.TargetType.SelectedIndex -eq 0) {
         $command=$commands | Select-Object -First 1
-        if ($command) { $command.shell.ToUpper() + ' · ' + (($command.script -split '\r?\n')[0]) } else { '命令库为空，可选择“自定义命令”直接创建。' }
+        if ($command) { Command-Summary $command } else { '命令库为空，可选择“自定义命令”直接创建。' }
     } else {
         $references=@($script:cfg.flows | Where-Object { @($_.steps.commandId) -contains $script:planCommandId } | ForEach-Object name)
         $references+=@($script:cfg.plans | Where-Object { $_.id -ne $script:editId -and $_.targetType -eq 'command' -and $_.targetId -eq $script:planCommandId } | ForEach-Object name)
@@ -311,13 +328,11 @@ function Update-ActionChoice {
 }
 function Refresh-Plans {
     $query=$script:c.PlanSearch.Text.Trim()
-    # 已启用且未过期的任务按最近一次执行时间升序；停用、过期任务排在后面。
-    $ordered=@($script:state.plans | Where-Object { -not $query -or (($_.name + ' ' + $_.displayTarget + ' ' + $_.displayType).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0) } |
-        Sort-Object @{Expression={ if ($_.enabled -and $_.displayEnabled -ne '已过期') { 0 } else { 1 } }},
-            @{Expression={ if ($_.nextAt -gt 0) { [long]$_.nextAt } else { [long]::MaxValue } }}, @{Expression={ $_.name }})
+    $ordered=Sort-Plans ($script:state.plans | Where-Object { -not $query -or (($_.name + ' ' + $_.displayTarget + ' ' + $_.displayType + ' ' + $_.displayNext + ' ' + $_.at + ' ' + $_.time).IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -ge 0) })
     # 在副本上补充显示字段：状态行末尾标记当前对象是否有未保存草稿。
     $items=@($ordered | ForEach-Object {
         $item=Copy-Row $_
+        # 未运行过的任务不显示占位横线，把宽度留给下次执行时间和模式。
         $line=(@($item.displayNext,$item.displayMode,$item.displayResult) | Where-Object { $_ }) -join ' · '
         Set-Property $item 'displayLine' ($line + $(if (Has-ObjectDraft 0 $item.id) { ' · 草稿' } else { '' }))
         $item
@@ -345,13 +360,43 @@ function Set-Choices([string]$id,$items,[string]$selected = '') {
     }
     if ($selected) { $picker.SelectedValue = $selected } elseif ($picker.Items.Count) { $picker.SelectedIndex = 0 }
 }
+function First-Line([string]$text) {
+    # 只取脚本首行：换行后的内容不进入摘要，宽度交给控件截断或换行。
+    $break=$text.IndexOfAny([char[]]@("`r","`n"))
+    if ($break -lt 0) { return $text.Trim() }
+    return $text.Substring(0,$break).Trim()
+}
+function Command-Map {
+    # 一次建立 id→命令 索引，流程摘要、列表副行和步骤表格共用。
+    $map=@{}; foreach ($command in $script:cfg.commands) { $map[[string]$command.id]=$command }
+    return $map
+}
+function Flow-Names($flow,$commands) {
+    # 按步骤顺序返回命令名；引用已不存在的步骤不参与摘要。
+    return @($flow.steps | ForEach-Object { $commands[[string]$_.commandId] } | Where-Object { $_ } | ForEach-Object { $_.name })
+}
+function Command-Summary($command) {
+    # 任务摘要与命令列表共用「执行环境 · 脚本首行」，空字段不留下分隔符。
+    return (@(([string]$command.shell).ToUpper(),(First-Line ([string]$command.script))) | Where-Object { $_ }) -join ' · '
+}
 function Refresh-Lists {
     $script:loading = $true
     Refresh-Plans
     $script:c.CommandsGrid.ItemsSource = @($script:cfg.commands | ForEach-Object {
-        $item=Copy-Row $_; Set-Property $item 'displaySubline' (([string]$item.shell) + $(if (Has-ObjectDraft 1 $item.id) { ' · 草稿' } else { '' })); $item })
+        $item=Copy-Row $_
+        # 列表直接给出执行环境与脚本首行，选择前无需逐条点开。
+        $summary=Command-Summary $item
+        Set-Property $item 'displayName' ([string]$item.name)
+        Set-Property $item 'displaySubline' ($summary + $(if (Has-ObjectDraft 1 $item.id) { ' · 草稿' } else { '' })); $item })
+    $commands=Command-Map
     $script:c.FlowsGrid.ItemsSource = @($script:cfg.flows | ForEach-Object {
-        $item=Copy-Row $_; Set-Property $item 'displayName' (([string]$item.name) + $(if (Has-ObjectDraft 2 $item.id) { ' · 草稿' } else { '' })); $item })
+        $item=Copy-Row $_
+        $names=Flow-Names $_ $commands
+        $summary="$( @($_.steps).Count ) 步" + $(if ($names.Count) { ' · ' + ($names -join ' → ') } else { '' })
+        Set-Property $item 'displayName' (([string]$item.name) + $(if (Has-ObjectDraft 2 $item.id) { ' · 草稿' } else { '' }))
+        Set-Property $item 'displaySubline' $summary; $item })
+    $script:c.CommandsEmpty.Visibility=if ($script:cfg.commands.Count) { 'Collapsed' } else { 'Visible' }
+    $script:c.FlowsEmpty.Visibility=if ($script:cfg.flows.Count) { 'Collapsed' } else { 'Visible' }
     Set-Choices 'StepCommand' @($script:cfg.commands)
     $script:c.CommandsGrid.SelectedItem=$script:c.CommandsGrid.Items | Where-Object id -eq $script:editId | Select-Object -First 1
     $script:c.FlowsGrid.SelectedItem=$script:c.FlowsGrid.Items | Where-Object id -eq $script:editId | Select-Object -First 1
@@ -406,6 +451,7 @@ function Load-Editor($item = $null,[switch]$DiscardDraft) {
             $script:c.TaskTimePicker.Tag=[bool]$item; $script:c.TaskDate.Tag=[bool]($item -and $item.type -eq 'once')
             $script:c.RelativeValue.Text = '10'; $script:c.RelativeUnit.SelectedIndex=0; Update-DurationDisplay $script:c.RelativeValue
             $script:c.PlanEnabled.IsChecked = if ($item) { $item.enabled } else { $true }
+            $script:c.PlanEnabled.Content = if ($item) { '启用此任务' } else { '保存后启用' }
             # 新任务不预选执行方式；旧配置省略 testMode 时沿用原语义（演练）。
             Set-PlanMode $(if (-not $item) { '' } elseif ($item.testMode -eq $false) { 'actual' } else { 'drill' })
             $script:c.MissedPolicy.SelectedIndex = if ($item -and $item.missed -eq 'once') { 1 } else { 0 }
@@ -452,26 +498,46 @@ function Load-Editor($item = $null,[switch]$DiscardDraft) {
     Update-PlanSummary; Update-Buttons
 }
 function Refresh-Steps {
-    $views = @(); $index = 0
+    $views = @(); $index = 0; $commands=Command-Map
     foreach ($step in $script:steps) {
-        $command = $script:cfg.commands | Where-Object id -eq $step.commandId | Select-Object -First 1
+        $command = $commands[[string]$step.commandId]
         $views += [PSCustomObject]@{ order=++$index; name=$command.name; delaySec=$(if ($null -ne $step.delaySec) { $step.delaySec } else { 0 }); maxRetries=$(if ($null -ne $step.maxRetries) { $step.maxRetries } else { 0 }); timeoutSec=$(if ($null -ne $step.timeoutSec) { $step.timeoutSec } else { 180 }); displayFailure=$(if ($step.onFailure -eq 'continue') { '跳过继续' } else { '终止' }) }
     }
     $wasLoading = $script:loading; $script:loading = $true
     $script:c.StepsGrid.ItemsSource = $views
     $script:loading = $wasLoading
 }
+function Update-StepOptions {
+    # 折叠后仍在标题里给出本次步骤的执行参数，避免必须展开才知道默认值。
+    $retries=0; [void][int]::TryParse($script:c.StepRetries.Text,[ref]$retries)
+    $timeout=180; [void][int]::TryParse($script:c.StepTimeout.Text,[ref]$timeout)
+    $retryText=if ($retries -gt 0) { "重试 $retries 次" } else { '不重试' }
+    $timeoutText=if ($timeout -eq 0) { '不限时' } else { '超时 ' + (Format-Duration $timeout) }
+    $failure=if ($script:c.StepFailure.SelectedIndex -eq 1) { '失败后跳过继续' } else { '失败后终止' }
+    $script:c.StepAdvanced.Header='执行选项 · ' + $retryText + ' · ' + $timeoutText + ' · ' + $failure
+}
+function Current-Step {
+    if ($script:stepIndex -ge 0 -and $script:stepIndex -lt $script:steps.Count) { return $script:steps[$script:stepIndex] }
+    return $null
+}
+function Sync-StepEditor {
+    # 标题、可见性与执行选项摘要都取决于当前步骤；载入步骤和恢复草稿共用。
+    $step = Current-Step
+    # 没有步骤时不展示六个空字段，先让流程表格和添加按钮成为焦点。
+    $script:c.StepEditor.Visibility = if ($step) { 'Visible' } else { 'Collapsed' }
+    Update-StepOptions
+    $script:c.StepHeading.Text = if ($step) { "步骤 $($script:stepIndex + 1) · 修改随流程一起保存" } else { '点击“添加命令”开始编排流程' }
+}
 function Load-Step {
     $wasLoading = $script:loading; $script:loading = $true
-    $step = if ($script:stepIndex -ge 0 -and $script:stepIndex -lt $script:steps.Count) { $script:steps[$script:stepIndex] } else { $null }
+    $step = Current-Step
     if ($step) { $script:c.StepCommand.SelectedValue = $step.commandId } elseif ($script:cfg.commands.Count) { $script:c.StepCommand.SelectedIndex = 0 }
     $script:c.StepDelay.Text = if ($null -ne $step.delaySec) { [string]$step.delaySec } else { '0' }
     $script:c.StepRetries.Text = if ($null -ne $step.maxRetries) { [string]$step.maxRetries } else { '0' }
     $script:c.StepRetrySeconds.Text = if ($null -ne $step.retryIntervalSec) { [string]$step.retryIntervalSec } else { '30' }
     $script:c.StepTimeout.Text = if ($null -ne $step.timeoutSec) { [string]$step.timeoutSec } else { '180' }
     $script:c.StepFailure.SelectedIndex = if ($step.onFailure -eq 'continue') { 1 } else { 0 }
-    $script:c.StepEditor.IsEnabled = $null -ne $step
-    $script:c.StepHeading.Text = if ($step) { "步骤 $($script:stepIndex + 1) · 修改随流程一起保存" } else { '点击“添加命令”开始编排流程' }
+    Sync-StepEditor
     $script:stepDirty = $false; $script:loading = $wasLoading
 }
 function Apply-Step {
@@ -568,7 +634,7 @@ function Update-Buttons {
     # 成功响应后仍要等状态同步，期间禁止新输入或换页，避免重新载入时丢失新草稿。
     $saving = $script:pending -or $script:ownSave
     $script:c.WorkspaceTabs.IsEnabled = -not $saving
-    $script:c.ReloadButton.IsEnabled = $script:c.CheckButton.IsEnabled = -not $saving
+    $script:c.ReloadButton.IsEnabled = $script:c.CheckButton.IsEnabled = $script:c.FormatJsonButton.IsEnabled = -not $saving
     $script:c.PauseButton.IsEnabled = -not $saving -and -not $script:pausePending
     $script:c.SaveButton.Content = if ($saving) { '正在保存…' } elseif ($page -eq 0) { if ($script:editId) { '保存任务(_S)' } else { '创建任务(_S)' } } else { @('','保存命令(_S)','保存流程(_S)','保存(_S)','保存并应用(_S)')[$page] }
     $script:c.SaveButton.Visibility = if ($page -eq 3) { 'Collapsed' } else { 'Visible' }
@@ -663,7 +729,9 @@ function Show-PlanResult([string]$planId) {
 }
 function Update-State($state) {
     $script:state = $state.tasks; $script:configuration = $state.configuration
-    $script:c.StatusLabel.Text = "$($script:state.activeCount) 个运行 · $($script:state.runningCommands) 条命令执行中 · $($script:state.plans.Count) 个计划"
+    # 只在确实有活动运行时占用标题行；空闲时不重复计划总数（列表底部已有）。
+    $active=[int]$script:state.activeCount; $running=[int]$script:state.runningCommands
+    $script:c.StatusLabel.Text = if ($active -or $running) { "$active 个运行 · $running 条命令执行中" } else { '当前没有运行中的任务' }
     $script:c.ConfigNotice.Visibility = if ($script:configuration.error) { 'Visible' } else { 'Collapsed' }
     if ($script:configuration.error) { $script:c.ConfigNoticeText.Text = $script:configuration.error }
     if ($script:state.storageError) { $script:c.ConfigNotice.Visibility='Visible'; $script:c.ConfigNoticeText.Text='运行存储不可用：' + $script:state.storageError }
@@ -707,6 +775,11 @@ function Update-State($state) {
         } else {
             $id = $script:editId; $script:cfg = $script:state.config; $script:configToken = $token
             $collection = Current-Collection
+            # 首次载入时选中列表首项，避免带着“未选择执行方式”的空白表单进入页面。
+            if (-not $id -and $collection -and -not $script:ownSave -and -not $script:pageSelections[$script:page]) {
+                $first = First-Item
+                if ($first) { $id = [string]$first.id }
+            }
             $item = if ($collection -and $id) { $script:cfg.$collection | Where-Object id -eq $id | Select-Object -First 1 } else { $null }
             Load-Editor $item -DiscardDraft:([bool]$script:ownSave); Set-SaveState 'saved'
         }

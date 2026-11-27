@@ -11,6 +11,7 @@ const { RuntimeRepository } = require('../dist/modules/tasks/repository');
 const { validateTasks } = require('../dist/modules/tasks/validation');
 const { createDefaultTasksConfig, isActive } = require('../dist/modules/tasks/types');
 const { occurrence, isExpired } = require('../dist/modules/tasks/time');
+const { presentTasks } = require('../dist/modules/tasks/presentation');
 const { waitAbsolute, waitDuration } = require('../dist/modules/tasks/clock');
 const { ScheduleObserver } = require('../dist/modules/tasks/scheduler');
 const { FlowRunner } = require('../dist/modules/tasks/runner');
@@ -61,6 +62,14 @@ async function save(cfg) { engine.saveConfig(cfg, store.revision); }
   assert.equal(presentedPlan.displayNext, '已停用');
   assert.equal(presentedPlan.displayDot, 'off');
   assert.equal(presentedPlan.nextAt, 0);
+  // 列表文案用相对日期，秒为 00 时省略；一次性任务的时间由下次执行行承担。
+  const shown = presentTasks({ commands: [command('x')], flows: [], plans: [
+    { ...plan('daily', 'x'), type: 'daily', time: '10:30:00', enabled: true },
+    { ...plan('tomorrow', 'x'), at: '2030-01-02T22:00:00', enabled: true }] }, [], 0, 0, '', new Date(2030, 0, 1, 9).getTime());
+  assert.equal(shown.plans[0].displayNext, '今天 10:30');
+  assert.equal(shown.plans[0].displayType, '每天 10:30');
+  assert.equal(shown.plans[1].displayNext, '明天 22:00');
+  assert.equal(shown.plans[1].displayType, '仅一次 · 1月2日');
   await engine.runNow('p', true); let runs = await finished();
   assert.deepEqual(calls.map(item => item.text), ['a', 'b']); assert.equal(calls[0].timeout, 180);
   assert.ok(calls[1].at - calls[0].at >= 950); assert.equal(runs[0].steps[1].status, 'simulated');
