@@ -52,6 +52,12 @@ async function save(cfg) { engine.saveConfig(cfg, store.revision); }
   observer.apply(observing,{...observing,paused:true}); observer.apply({...observing,paused:true},observing);
   assert.equal(observer.observe(observing,{},new Set(),now+2400)[0].skip,true,'两次轮询之间暂停再恢复也须遵守错过策略');
   assert.equal(observer.observe(observing,{},new Set([`observe:${now+1000}`]),now+2400).length,0,'提交中的触发参与去重');
+  const stalled=new ScheduleObserver();
+  stalled.observe(observing,{},new Set(),now,1000);
+  assert.equal(stalled.observe(observing,{},new Set(),now+5000,6000)[0].skip,false,'短暂事件循环卡顿允许晚一点执行');
+  const slept=new ScheduleObserver();
+  slept.observe(observing,{},new Set(),now,1000);
+  assert.equal(slept.observe(observing,{},new Set(),now+60000,2000)[0].skip,true,'系统休眠后仍按错过策略跳过');
   assert.equal(createDefaultTasksConfig().maxConcurrent, 2);
   assert.throws(() => validateTasks({ commands: [command('x')], flows: [], plans: [plan('p', 'x', { step: { timeoutSec: -1 } })] }), /超时/);
   const cfg = { commands: [command('a'), command('power', { skipOnTest: true }), command('b')], flows: [{ id: 'f', name: '流程', steps: [{ commandId: 'a' }, { commandId: 'power' }, { commandId: 'b', delaySec: 1 }] }], plans: [plan('p', 'f', { targetType: 'flow' })] };

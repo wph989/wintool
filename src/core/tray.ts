@@ -27,10 +27,19 @@ export class Tray {
   private stopping = false;
   private refreshScheduled = false;
   private lastMenu = '';
+  private starting: Promise<void> | null = null;
+  private restartTimer: NodeJS.Timeout | null = null;
+  private restartAttempts = 0;
 
   constructor(private opts: TrayOptions) {}
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    if (this.stopping) return Promise.reject(new Error('托盘已停止'));
+    if (this.systray) return Promise.resolve();
+    return this.starting ??= this.open().finally(() => { this.starting = null; });
+  }
+
+  private async open(): Promise<void> {
     const systray = new SysTray({
       menu: {
         icon: iconBase64,
@@ -42,27 +51,46 @@ export class Tray {
       // 使用库的资源释放入口，避免改变全局 CWD 或覆盖仍在运行的辅助 exe。
       copyDir: (process as { pkg?: unknown }).pkg ? paths.trayBinDir : false,
     });
-    this.systray = systray;
     // 辅助进程为异步启动,_process 在 ready 前为 null,事件注册必须等 ready
     let deadline: NodeJS.Timeout | undefined;
     try {
       await Promise.race([systray.ready(), new Promise<never>((_, reject) => {
         deadline = setTimeout(() => reject(new Error('托盘启动超时')), 20_000);
       })]);
+      if (this.stopping) { await systray.kill(false).catch(() => {}); return; }
+      this.systray = systray;
+      await systray.onClick((ev) => this.dispatch(ev.item as WMenuItem));
+      systray.onError((err) => log.error('托盘进程错误', err));
+      systray.onExit(() => this.handleExit(systray));
+    } catch (err) {
+      if (this.systray === systray) this.systray = null;
+      await systray.kill(false).catch(() => {});
+      throw err;
     } finally { clearTimeout(deadline); }
-    await systray.onClick((ev) => this.dispatch(ev.item as WMenuItem));
-    systray.onError((err) => log.error('托盘进程错误', err));
-    systray.onExit(() => {
-      this.systray = null;
-      if (this.stopping) {
-        log.info('托盘进程已退出');
-      } else {
-        log.error('托盘进程意外退出,准备结束程序');
-        this.opts.onQuit();
-      }
-    });
+    this.restartAttempts = 0;
+    // 新进程使用初始菜单；清空缓存后重新发布当前提示和模块菜单。
+    this.lastMenu = '';
     log.info('托盘已就绪');
     this.refresh();
+  }
+
+  private handleExit(systray: SysTray): void {
+    if (this.systray === systray) this.systray = null;
+    if (this.stopping) { log.info('托盘进程已退出'); return; }
+    // 托盘崩溃不应结束调度；按指数退避重建，连续失败时仍保持后台运行。
+    log.error('托盘进程意外退出，正在重启');
+    this.scheduleRestart();
+  }
+
+  private scheduleRestart(): void {
+    if (this.stopping || this.restartTimer || this.systray) return;
+    const delay = Math.min(30_000, 1000 * 2 ** Math.min(this.restartAttempts++, 5));
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.stopping || this.systray) return;
+      void this.start().catch(err => { log.error('托盘重启失败', err); this.scheduleRestart(); });
+    }, delay);
+    this.restartTimer.unref?.();
   }
 
   /** 给模块发放它自己的菜单/提示操作接口 */
@@ -156,9 +184,16 @@ export class Tray {
     else log.warn(`菜单点击无处理函数: ${key} (${item.title})`);
   }
 
-  async stop(): Promise<void> {
-    if (!this.systray) return;
+  beginStop(): void {
+    // 退出开始后禁止自动重启，也取消已经排队的重建。
     this.stopping = true;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+  }
+
+  async stop(): Promise<void> {
+    this.beginStop();
+    if (!this.systray) return;
     const s = this.systray;
     this.systray = null;
     let deadline: NodeJS.Timeout | undefined;

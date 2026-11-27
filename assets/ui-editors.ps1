@@ -86,8 +86,8 @@ function Store-Draft {
         inlineName=$script:inlineName; planCommandId=$script:planCommandId; scroll=$(if ($script:page -le 2) { $script:c[@('PlanScroll','CommandScroll','FlowScroll')[$script:page]].VerticalOffset } else { 0 }) }
 }
 function State-Token {
-    # Update-State 已缓存当前配置的序列化结果；直接调用编辑器（测试）时回退到即时序列化。
-    if ($script:stateToken) { return $script:stateToken }
+    # 配置只在内容变化时下发；同一对象的序列化结果可以复用，避免每秒重算整份配置。
+    if ($script:stateToken -and [object]::ReferenceEquals($script:stateTokenSource,$script:state.config)) { return $script:stateToken }
     return $script:state.config | ConvertTo-Json -Depth 80 -Compress
 }
 function Apply-Draft([string]$key,$draft) {
@@ -177,8 +177,10 @@ function Update-TimeClip($hostControl,$scroll) {
     if (-not $hostControl.IsVisible -or $hostControl.Handle -eq [IntPtr]::Zero) { return }
     $viewport=$scroll.Template.FindName('PART_ScrollContentPresenter',$scroll)
     if (-not $viewport) { return }
+    $source=[Windows.PresentationSource]::FromVisual($hostControl)
+    if (-not $source -or -not $source.CompositionTarget) { return }
     $position=$hostControl.TranslatePoint((New-Object Windows.Point(0,0)),$viewport)
-    $scale=[Windows.PresentationSource]::FromVisual($hostControl).CompositionTarget.TransformToDevice
+    $scale=$source.CompositionTarget.TransformToDevice
     $clip=@([int][Math]::Ceiling([Math]::Max(0,-$position.X) * $scale.M11),[int][Math]::Ceiling([Math]::Max(0,-$position.Y) * $scale.M22),
         [int][Math]::Floor([Math]::Min($hostControl.ActualWidth,$viewport.ActualWidth - $position.X) * $scale.M11),
         [int][Math]::Floor([Math]::Min($hostControl.ActualHeight,$viewport.ActualHeight - $position.Y) * $scale.M22))
@@ -187,6 +189,20 @@ function Update-TimeClip($hostControl,$scroll) {
     # WPF 的滚动裁切不作用于独立 HWND，需要把视口边界同步到原生宿主。
     [WinToolTimeClipping]::Set($hostControl.Handle,$clip[0],$clip[1],$clip[2],$clip[3])
     $hostControl.Tag=$key
+}
+function Invoke-TimeClips {
+    Update-TimeClip $script:c.TaskTimeHost $script:c.PlanScroll
+    Update-TimeClip $script:c.PlanStartTimeHost $script:c.PlanScroll
+    Update-TimeClip $script:c.FlowStartTimeHost $script:c.FlowScroll
+}
+function Schedule-TimeClip {
+    # LayoutUpdated 在滚动时连续触发；合并到一次渲染，避免每个布局事件都做三次 P/Invoke。
+    if ($script:clipPending) { return }
+    $script:clipPending=$true
+    [void]$script:window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Render,[Action]{
+        $script:clipPending=$false
+        Invoke-TimeClips
+    })
 }
 function Once-Day {
     $item=$script:cfg.plans | Where-Object id -eq $script:editId | Select-Object -First 1
@@ -675,27 +691,40 @@ function Update-Buttons {
     $script:c.DiscardDraftButton.IsEnabled = $script:drafts.ContainsKey((Current-DraftKey)) -and -not $saving
 }
 function Update-History {
+    $byId=@{}
+    foreach ($summary in $script:state.runs) { $byId[$summary.id]=$summary }
     foreach ($id in @($script:runDetails.Keys)) {
-        $summary=$script:state.runs | Where-Object id -eq $id | Select-Object -First 1
-        if (-not $summary -or $summary.version -gt $script:runDetails[$id].version) { $script:runDetails.Remove($id) }
+        $summary=$byId[$id]
+        if (-not $summary -or $summary.version -gt $script:runDetails[$id].version) { $script:runDetails.Remove($id); $script:runDetailKey='' }
     }
+    foreach ($id in @($script:detailRequests.Keys)) { if (-not $byId.ContainsKey($id)) { $script:detailRequests.Remove($id) } }
     $selected = if ($script:c.RunsGrid.SelectedItem) { $script:c.RunsGrid.SelectedItem.id } else { '' }
     $script:c.RunsGrid.ItemsSource = @($script:state.runs)
-    if ($selected) { $script:c.RunsGrid.SelectedItem = $script:state.runs | Where-Object id -eq $selected | Select-Object -First 1 }
+    if ($selected) { $script:c.RunsGrid.SelectedItem = $byId[$selected] }
     if (-not $script:c.RunsGrid.SelectedItem -and $script:state.runs.Count) { $script:c.RunsGrid.SelectedIndex = 0 }
     Show-Run
 }
 function Show-Run {
     $run = $script:c.RunsGrid.SelectedItem
     $script:c.StopRunButton.IsEnabled = $run -and $run.active
-    if (-not $run) { $script:c.RunDetails.Text = '尚无运行记录。'; return }
-    $summary=$run
-    $detail=$script:runDetails[$run.id]
-    if (-not $detail -or $detail.version -lt $run.version) {
-        if (-not $script:detailRequests.ContainsKey($run.id)) { $script:detailRequests[$run.id]=$true; Send-Action 'getRun' $null $run.id }
-        $script:c.RunDetails.Text='正在读取运行详情…'
+    if (-not $run) {
+        if ($script:runDetailKey) { $script:c.RunDetails.Text = '尚无运行记录。'; $script:runDetailKey='' }
         return
     }
+    $detail=$script:runDetails[$run.id]
+    if (-not $detail -or $detail.version -lt $run.version) {
+        # 详情请求丢失时允许重发，不能永远停在「正在读取」。
+        $sentAt=$script:detailRequests[$run.id]
+        if (-not $sentAt -or ([DateTime]::UtcNow - $sentAt).TotalSeconds -gt 30) {
+            $script:detailRequests[$run.id]=[DateTime]::UtcNow; Send-Action 'getRun' $null $run.id
+        }
+        $loadingKey=$run.id + ':loading:' + $run.version
+        if ($script:runDetailKey -ne $loadingKey) { $script:c.RunDetails.Text='正在读取运行详情…'; $script:runDetailKey=$loadingKey }
+        return
+    }
+    $displayKey=$run.id + ':' + $detail.version
+    # 状态每秒刷新；同一版本的详情文本只构建一次，避免把大量输出反复写回界面。
+    if ($script:runDetailKey -eq $displayKey -and $script:c.RunDetails.Text) { return }
     $run=$detail
     $statusLabels = @{ waiting='等待中'; queued='排队中'; running='执行中'; retrying='等待重试'; succeeded='成功'; failed='失败'; simulated='演练跳过，模拟成功'; canceled='已取消'; interrupted='已中断'; skipped='前置步骤失败，未执行' }
     $lines = @("名称：$($run.name)","模式：$($run.displayMode)","状态：$($run.displayStatus)","计划时间：$([DateTimeOffset]::FromUnixTimeMilliseconds($run.plannedAt).LocalDateTime)","说明：$($run.message)")
@@ -718,6 +747,7 @@ function Show-Run {
         }
     }
     $script:c.RunDetails.Text = $lines -join "`r`n"
+    $script:runDetailKey=$displayKey
 }
 function Show-PlanResult([string]$planId) {
     # 按计划 ID 定位最近一次运行；重命名或同名任务都不会选错记录。
@@ -735,10 +765,15 @@ function Update-State($state) {
     $script:c.ConfigNotice.Visibility = if ($script:configuration.error) { 'Visible' } else { 'Collapsed' }
     if ($script:configuration.error) { $script:c.ConfigNoticeText.Text = $script:configuration.error }
     if ($script:state.storageError) { $script:c.ConfigNotice.Visibility='Visible'; $script:c.ConfigNoticeText.Text='运行存储不可用：' + $script:state.storageError }
-    $token = $script:state.config | ConvertTo-Json -Depth 80 -Compress
-    $script:stateToken = $token
+    $token = if ($script:stateToken -and [object]::ReferenceEquals($script:stateTokenSource,$script:state.config)) {
+        $script:stateToken
+    } else {
+        $script:state.config | ConvertTo-Json -Depth 80 -Compress
+    }
+    $script:stateToken = $token; $script:stateTokenSource = $script:state.config
     if ($script:pauseChanged) {
-        $withoutPause=Copy-Value $script:state.config
+        # 只改顶层 paused，浅拷贝足够；避免每次暂停/恢复都序列化整份配置。
+        $withoutPause=$script:state.config.PSObject.Copy()
         if ($script:cfg.PSObject.Properties['paused']) { Set-Property $withoutPause 'paused' $script:cfg.paused } else { $withoutPause.PSObject.Properties.Remove('paused') }
         # 自己暂停/恢复只修改全局开关时直接推进基底，避免为保存正在输入的任务而丢弃草稿。
         if ($script:page -ne 4 -and ($withoutPause | ConvertTo-Json -Depth 80 -Compress) -eq $script:pauseBaseToken -and $script:configToken -eq $script:pauseBaseToken) {
@@ -786,7 +821,9 @@ function Update-State($state) {
     }
     if ($script:page -ne 4 -and -not $script:dirty -and $token -eq $script:configToken) { $script:revision=$script:configuration.revision }
     # 只有列表内容变化时才重绑，后台刷新不打断选择和滚动；编辑草稿始终保持独立。
-    Refresh-Plans; Update-Schedule; Update-PlanSummary; Update-History; Update-Buttons
+    Refresh-Plans; Update-Schedule; Update-PlanSummary; Update-Buttons
+    # 运行历史页不显示时无需每秒重建表格和详情文本。
+    if ($script:page -eq 3) { Update-History }
 }
 
 function Duration-Seconds($control) {

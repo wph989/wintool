@@ -145,16 +145,17 @@ async function main(): Promise<void> {
     quit: () => void quit(),
   };
 
-  // 未知异常后不能继续执行自动关机；走同一个清理入口，再以失败状态退出。
+  // 未处理的异步错误记录后继续运行；只有在同步状态不明时才统一退出，避免误触发自动关机。
   process.on('uncaughtException', err => { log.error('未捕获异常', err); void quit(1); });
-  process.on('unhandledRejection', reason => { log.error('未处理的 Promise 拒绝', reason); void quit(1); });
+  process.on('unhandledRejection', reason => { log.error('未处理的 Promise 拒绝', reason); });
   process.on('SIGINT', () => void quit());
   process.on('SIGTERM', () => void quit());
 
   const appTray = tray;
   await initAll(ctx, (id) => appTray.forModule(id));
-  await tray.start();
-  await desktop.start();
+  // 任务状态变化直接推送窗口；窗口自身只在时钟跨日文案上低频兜底。
+  tasksModule.onStateChange(() => desktop?.publishState());
+  await Promise.all([tray.start(), desktop.start()]);
   // 初始化完整成功之后才开始执行定时任务，启动失败只释放资源。
   await startAll();
   log.info(`${APP_TITLE} 已启动,数据目录: ${paths.dataDir}`);
@@ -165,6 +166,13 @@ async function quit(exitCode = 0): Promise<void> {
   if (quitting) return;
   quitting = true;
   log.info('正在退出...');
+  // 清理环节任何一步卡住都不能让窗口和托盘进程永久悬挂；SQLite 事务随进程结束回滚。
+  const watchdog = setTimeout(() => {
+    log.warn('退出清理超时，强制结束进程');
+    process.exit(exitCode);
+  }, 20_000);
+  // 先停止辅助进程的重建入口，后续清理期间不再拉起新窗口或托盘。
+  desktop?.beginStop(); tray?.beginStop();
   try { config?.dispose(); }
   catch (err) { log.warn('配置监听清理失败', err); }
   await disposeAll();
@@ -173,6 +181,7 @@ async function quit(exitCode = 0): Promise<void> {
   const results = await Promise.allSettled([notifier.dispose(), desktop?.stop(), tray?.stop()]);
   for (const result of results) if (result.status === 'rejected') log.warn('程序资源清理失败', result.reason);
   try { await instance.dispose(); } catch (err) { log.warn('单实例资源清理失败', err); }
+  clearTimeout(watchdog);
   process.exit(exitCode);
 }
 

@@ -13,6 +13,8 @@ const ACTIVE_SQL = "'waiting','queued','running','retrying'";
 export class RuntimeDatabase {
   private db: DatabaseSync;
   private warnings: string[] = [];
+  private summaryCache: RunSummary[] | null = null;
+  private writesSinceTrim = 0;
   constructor(private files: RuntimePaths, private outputBudget = 64 * 1024 * 1024) {
     this.db = new DatabaseSync(files.database, { timeout: 1000 });
     try {
@@ -43,6 +45,8 @@ export class RuntimeDatabase {
   }
 
   initialize(now: number): RuntimeSnapshot {
+    // 直接操作数据库的修复路径可能绕过写入方法；启动时缓存从磁盘重新建立。
+    this.summaryCache = null; this.writesSinceTrim = 0;
     this.migrate(now);
     this.transaction(() => {
       for (const row of this.db.prepare('SELECT plan_id,at FROM cursors').all()) {
@@ -131,14 +135,23 @@ export class RuntimeDatabase {
         if (current && current.at >= occurrence.at) return { accepted: false, runs: this.summaries() };
         this.db.prepare('INSERT INTO cursors(plan_id,at) VALUES(?,?) ON CONFLICT(plan_id) DO UPDATE SET at=excluded.at').run(occurrence.planId, occurrence.at);
       }
-      this.writeRun(run); this.trim();
+      this.writeRun(run); this.writeCompleted(run);
       return { accepted: true, runs: this.summaries() };
     });
   }
 
   save(run: RunRecord): RunSummary[] {
     validateRun(run);
-    return this.transaction(() => { this.writeRun(run); this.trim(); return this.summaries(); });
+    return this.transaction(() => { this.writeRun(run); this.writeCompleted(run); return this.summaries(); });
+  }
+
+  /** 活动运行每次状态变化都要落盘；裁剪和历史计数只需在终态或少量写入后执行。 */
+  private writeCompleted(run: RunRecord): void {
+    if (isActive(run.status)) {
+      if (++this.writesSinceTrim < 25) return;
+    }
+    this.writesSinceTrim = 0;
+    this.trim();
   }
 
   private writeRun(run: RunRecord): void {
@@ -156,13 +169,24 @@ export class RuntimeDatabase {
       const { outputTail, outputPruned: _pruned, ...metadata } = attempt;
       upsert.run(run.id, si, ai, attempt.endedAt ?? null, JSON.stringify(metadata), outputTail ?? null, Buffer.byteLength(outputTail ?? '', 'utf8'));
     }));
+    if (!this.summaryCache) return;
+    const row = this.db.prepare('SELECT version FROM runs WHERE id=?').get(run.id) as { version: number };
+    const { steps: _steps, ...record } = snapshot;
+    const summary = { ...record, version: row.version } as RunSummary;
+    const index = this.summaryCache.findIndex(item => item.id === run.id);
+    if (index >= 0) { this.summaryCache[index] = summary; return; }
+    const head = this.summaryCache[0];
+    // 正常运行按创建时间递增；异常顺序直接失效，由下次查询按数据库顺序重建。
+    if (head && run.createdAt < head.createdAt) { this.summaryCache = null; return; }
+    this.summaryCache.unshift(summary);
   }
 
   private trim(): void {
     const active = (this.db.prepare(`SELECT count(*) AS n FROM runs WHERE status IN (${ACTIVE_SQL})`).get() as { n: number }).n;
-    this.db.prepare(`DELETE FROM runs WHERE status NOT IN (${ACTIVE_SQL}) AND id NOT IN
+    const deleted = this.db.prepare(`DELETE FROM runs WHERE status NOT IN (${ACTIVE_SQL}) AND id NOT IN
       (SELECT id FROM runs WHERE status NOT IN (${ACTIVE_SQL}) ORDER BY created_at DESC,rowid DESC LIMIT ?)`)
-      .run(Math.max(0, 100 - active));
+      .run(Math.max(0, 100 - active)).changes;
+    if (Number(deleted) > 0) this.summaryCache = null;
     let bytes = (this.db.prepare('SELECT coalesce(sum(output_bytes),0) AS n FROM attempts').get() as { n: number }).n;
     if (bytes <= this.outputBudget) return;
     const rows = this.db.prepare('SELECT run_id,step_index,attempt_index,output_bytes FROM attempts WHERE output_bytes>0 ORDER BY ended_at,rowid').all() as
@@ -174,13 +198,16 @@ export class RuntimeDatabase {
       clear.run(row.run_id, row.step_index, row.attempt_index); bytes -= row.output_bytes; changed.add(row.run_id);
     }
     for (const id of changed) this.db.prepare('UPDATE runs SET version=version+1 WHERE id=?').run(id);
+    if (changed.size) this.summaryCache = null;
   }
 
   summaries(): RunSummary[] {
-    return (this.db.prepare('SELECT record,version FROM runs ORDER BY created_at DESC,rowid DESC').all() as { record: string; version: number }[]).map(row => {
+    if (this.summaryCache) return this.summaryCache;
+    this.summaryCache = (this.db.prepare('SELECT record,version FROM runs ORDER BY created_at DESC,rowid DESC').all() as { record: string; version: number }[]).map(row => {
       const { steps: _steps, ...record } = JSON.parse(row.record) as RunRecord;
       return { ...record, version: row.version };
     });
+    return this.summaryCache;
   }
 
   detail(id: string): RunRecord | undefined {

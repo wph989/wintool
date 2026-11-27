@@ -41,7 +41,20 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.equal(JSON.parse(fs.readFileSync(paths.configPath, 'utf8')).marker, '并发修改');
     fs.writeFileSync(paths.configPath, '{broken', 'utf8'); await delay(700);
     assert.ok(store.error);
+    assert.throws(() => store.saveModule('tasks', root.modules.tasks, revision), /配置文件存在错误/);
     store.saveText(JSON.stringify(root), store.revision); assert.equal(store.error, '');
+    // 目标被外部程序短暂占用时，原子替换应重试而不是直接报错。
+    const busyRename = fs.renameSync; let busyAttempts = 0;
+    try {
+      fs.renameSync = (from, to) => {
+        if (++busyAttempts === 1) { const error = new Error('模拟文件被占用'); error.code = 'EPERM'; throw error; }
+        return busyRename(from, to);
+      };
+      const busyTasks = store.get('tasks'); busyTasks.maxConcurrent = 3;
+      store.saveModule('tasks', busyTasks, store.revision);
+    } finally { fs.renameSync = busyRename; }
+    assert.equal(busyAttempts, 2);
+    assert.equal(store.get('tasks').maxConcurrent, 3);
     assert.throws(() => parseWindowAction({ action: 'runNow', taskId: 'p' }), /标识/);
     assert.throws(() => parseWindowAction({ requestId: 'a', action: 'runNow', planId: 'p' }), /版本/);
     assert.equal(parseWindowAction({ requestId: 'a', action: 'runNow', planId: 'p', revision: store.revision }).planId, 'p');

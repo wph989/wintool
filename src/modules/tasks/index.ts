@@ -29,6 +29,7 @@ export class TasksModule implements ToolModule {
     await this.engine.initialize(); this.unsubscribe = this.engine.onChange(refresh); refresh();
   }
   start(): void { this.engine.start(); }
+  onStateChange(listener: () => void): () => void { return this.engine.onChange(listener); }
   getUiState(): ReturnType<TaskEngine['getState']> { return this.engine.getState(); }
   getRun(id: string) { return this.engine.detail(id); }
   previewDraft(edit: EntityEdit, mode: ExecutionMode) { return this.engine.previewDraft(edit, mode); }

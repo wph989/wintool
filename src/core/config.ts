@@ -4,6 +4,10 @@ import { paths } from './paths';
 import { Logger } from './logger';
 
 const log = new Logger('config');
+// 杀毒软件、编辑器或同步盘可能短暂持有目标文件；Windows 的原子替换会因此报占用。
+const REPLACE_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const REPLACE_WAIT_MS = [10, 20, 40, 80];
+const sleepCell = new Int32Array(new SharedArrayBuffer(4));
 
 export interface RootConfig {
   modules: Record<string, unknown>;
@@ -18,6 +22,7 @@ export class ConfigStore {
   private watcher: fs.FSWatcher | null = null;
   private reloadTimer: NodeJS.Timeout | null = null;
   private fileText = '';
+  private rootJson = '';
   private writing = false;
   revision = 0;
   error = '';
@@ -62,8 +67,11 @@ export class ConfigStore {
       if (text === this.fileText && !this.error && this.revision > 0) return;
       if (text !== this.fileText || this.revision === 0) { this.fileText = text; this.revision++; }
       const next = this.parse(text);
-      const changed = JSON.stringify(this.root) !== JSON.stringify(next);
+      // 只序列化一次：既用于变更比较，也作为下次重载的缓存。
+      const nextJson = JSON.stringify(next);
+      const changed = nextJson !== this.rootJson;
       this.root = next;
+      this.rootJson = nextJson;
       this.error = '';
       if (changed) {
         for (const cb of this.listeners) {
@@ -77,22 +85,27 @@ export class ConfigStore {
     }
   }
 
-  checkRevision(revision: number | undefined): void {
+  checkRevision(revision: number | undefined, allowError = true): void {
     // 保存前同步读取，覆盖文件监听的防抖间隙，防止旧草稿覆盖外部编辑。
     this.reload();
-    if (revision !== this.revision) throw new Error('配置已在其他位置修改，请重新载入后再保存。');
+    if (revision !== this.revision) {
+      // 配置文件语法错误时，版本变化来自无效内容；直接提示修复文件，避免误报为并发修改。
+      if (this.error && !allowError) throw new Error(`配置文件存在错误，无法保存：${this.error}`);
+      throw new Error('配置已在其他位置修改，请重新载入后再保存。');
+    }
   }
 
   saveText(text: string, revision: number): number {
-    return this.commit(revision, () => this.parse(text));
+    // 手工修复无效 JSON 时允许在版本未变的情况下直接提交新文本。
+    return this.commit(revision, () => this.parse(text), true);
   }
 
-  private commit(revision: number, build: () => RootConfig): number {
+  private commit(revision: number, build: () => RootConfig, allowError = true): number {
     // 同步提交期间不让变更监听器重入写入；版本检查必须与构造候选内容属于同一入口。
     if (this.writing) throw new Error('配置正在保存，请稍后重试。');
     this.writing = true;
     try {
-      this.checkRevision(revision);
+      this.checkRevision(revision, allowError);
       this.write(build(), createHash('sha256').update(this.fileText).digest('hex'));
     } finally { this.writing = false; }
     this.reload();
@@ -111,11 +124,23 @@ export class ConfigStore {
       if (createHash('sha256').update(current).digest('hex') !== expectedHash) {
         throw new Error('配置已在其他位置修改，请重新载入后再保存。');
       }
-      fs.renameSync(temporary, paths.configPath);
+      this.replace(temporary);
     } catch (err) {
       try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
       catch (cleanupError) { log.warn('临时配置文件清理失败', cleanupError); }
       throw err;
+    }
+  }
+
+  /** 同步重试短暂的占用错误；保存是用户操作，异步化会扩散到整个配置 API。 */
+  private replace(temporary: string): void {
+    for (let attempt = 0; ; attempt++) {
+      try { fs.renameSync(temporary, paths.configPath); return; }
+      catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (!code || !REPLACE_RETRY_CODES.has(code) || attempt >= REPLACE_WAIT_MS.length) throw err;
+        Atomics.wait(sleepCell, 0, 0, REPLACE_WAIT_MS[attempt]);
+      }
     }
   }
 
@@ -155,7 +180,7 @@ export class ConfigStore {
     return this.commit(expectedRevision, () => {
       if (this.error) throw new Error('配置文件存在错误，请修正后再保存。');
       return { ...this.root, modules: { ...this.root.modules, [moduleId]: value } };
-    });
+    }, false);
   }
 
   updateModule<T>(moduleId: string, update: (latest: T | undefined) => T): number {

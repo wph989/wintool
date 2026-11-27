@@ -32,11 +32,9 @@ foreach ($id in @('TaskTimePicker','PlanStartTimePicker','FlowStartTimePicker'))
         }
     })
 }
-$script:window.Add_LayoutUpdated({
-    Update-TimeClip $script:c.TaskTimeHost $script:c.PlanScroll
-    Update-TimeClip $script:c.PlanStartTimeHost $script:c.PlanScroll
-    Update-TimeClip $script:c.FlowStartTimeHost $script:c.FlowScroll
-})
+$script:window.Add_LayoutUpdated({ Schedule-TimeClip })
+foreach ($id in @('PlanScroll','FlowScroll')) { $script:c[$id].Add_ScrollChanged({ Schedule-TimeClip }) }
+$script:window.Add_SizeChanged({ Schedule-TimeClip })
 foreach ($id in @('PlanName','RelativeValue','InlineScript','InlineCwd','InlineCodes','PlanRetries','PlanRetrySeconds','PlanTimeout','CommandName','CommandScript','CommandCwd','CommandCodes','FlowName','JsonEditor')) {
     $script:c[$id].Add_TextChanged({
         param($sender,$eventArgs)
@@ -68,7 +66,10 @@ $script:c.ScheduleType.Add_SelectionChanged({
 $script:c.TargetType.Add_SelectionChanged({ if (-not $script:loading) { Update-Targets; Dirty } })
 $script:c.DateToday.Add_Click({ $script:c.TaskDate.SelectedDate = [DateTime]::Today })
 $script:c.DateTomorrow.Add_Click({ $script:c.TaskDate.SelectedDate = [DateTime]::Today.AddDays(1) })
-$script:c.PlanSearch.Add_TextChanged({ if (-not $script:loading) { Refresh-Plans } })
+$script:searchTimer = New-Object Windows.Threading.DispatcherTimer
+$script:searchTimer.Interval = [TimeSpan]::FromMilliseconds(200)
+$script:searchTimer.Add_Tick({ $script:searchTimer.Stop(); if (-not $script:loading) { Refresh-Plans } })
+$script:c.PlanSearch.Add_TextChanged({ if (-not $script:loading) { $script:searchTimer.Stop(); $script:searchTimer.Start() } })
 foreach ($id in @('After5','After10','After30','After60')) {
     $script:c[$id].Add_Click({ param($sender,$eventArgs); $script:c.ScheduleType.SelectedIndex=2; $script:c.RelativeUnit.SelectedIndex=0; $script:c.RelativeValue.Text=[string]$sender.Tag; Dirty })
 }
@@ -99,6 +100,7 @@ $script:c.WorkspaceTabs.Add_SelectionChanged({ param($sender,$eventArgs)
     if ($script:pending -or $script:ownSave) { $script:loading=$true; $script:c.WorkspaceTabs.SelectedIndex=$script:page; $script:loading=$false; return }
     Store-Draft
     $script:page = $next; Restore-Page
+    if ($next -eq 3) { Update-History }
 })
 foreach ($pair in @(@('PlansGrid','plans'),@('CommandsGrid','commands'),@('FlowsGrid','flows'))) {
     $script:c[$pair[0]].Add_SelectionChanged({ param($sender,$eventArgs)

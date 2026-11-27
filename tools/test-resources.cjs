@@ -34,16 +34,26 @@ childProcess.spawn = (file, args) => {
   const child = new EventEmitter();
   child.exitCode = null; child.signalCode = null;
   child.stdout = new PassThrough(); child.stderr = new PassThrough();
+  let hostEntry;
+  const windowMode = args.includes('-File');
   child.stdin = new Writable({ write(chunk, encoding, callback) {
-    messages.push(JSON.parse(chunk.toString('utf8'))); callback();
+    const message = JSON.parse(chunk.toString('utf8'));
+    if (windowMode) messages.push(message);
+    else {
+      hostEntry.toasts.push(message);
+      // 常驻通知宿主通过 stdout 回执；模拟进程退出后不再回执。
+      queueMicrotask(() => { if (child.exitCode === null) child.stdout.write('ok\n'); });
+    }
+    callback();
   } });
   Object.defineProperty(child.stdin, 'writableNeedDrain', { get: () => blocked });
-  if (args.includes('-File')) queueMicrotask(() => child.stdout.write('{"type":"ready"}\n'));
+  if (windowMode) queueMicrotask(() => child.stdout.write('{"type":"ready"}\n'));
   else {
     child.notification = true;
     activeNotifications++;
     maxActiveNotifications = Math.max(maxActiveNotifications, activeNotifications);
-    notifications.push({ child, script: Buffer.from(args.at(-1), 'base64').toString('utf16le') });
+    hostEntry = { child, script: Buffer.from(args.at(-1), 'base64').toString('utf16le'), toasts: [] };
+    notifications.push(hostEntry);
   }
   return child;
 };
@@ -125,17 +135,19 @@ async function main() {
   notifier = new Notifier();
   notifier.notify("O'Reilly & <同步>", '中文通知');
   notifier.notify('第二条', '等待前一个进程退出');
-  assert.equal(notifications.length, 1, '通知须等待进程关闭再启动下一条');
-  assert.ok(notifications[0].script.includes("O''Reilly & <同步>"), '转义不得把通知内容变成 XML 实体');
+  assert.equal(notifications.length, 1, '通知须复用同一个宿主进程');
+  assert.ok(notifications[0].script.includes('ToastNotificationManager'), '通知宿主脚本缺少 Toast API');
+  assert.equal(notifications[0].toasts[0].title, "O'Reilly & <同步>", '通知内容必须作为数据传递，不能拼进脚本');
+  assert.equal(notifications[0].toasts[0].body, '中文通知');
   finish(notifications[0].child);
-  await waitUntil(() => notifications.length === 2, '第二个通知进程启动');
+  await waitUntil(() => notifications.length === 2, '通知宿主崩溃后重建并继续发送');
   for (let i = 0; i < 100; i++) notifier.notify('近期消息', String(i));
   assert.equal(notifier.pending.length, 20, '通知积压须有固定上限');
   await notifier.dispose();
   assert.equal(activeNotifications, 0);
   assert.equal(maxActiveNotifications, 1);
   assert.equal(notifier.pending.length, 0);
-  console.log('通过：状态去重与背压、同内容操作后同步、操作失败隔离、托盘合并更新、通知串行、队列上限和资源释放。');
+  console.log('通过：状态去重与背压、同内容操作后同步、操作失败隔离、托盘合并更新、通知宿主复用/重建、队列上限和资源释放。');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {

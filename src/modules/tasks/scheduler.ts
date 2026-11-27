@@ -5,6 +5,7 @@ const scheduleKey = (plan: Plan): string => JSON.stringify([plan.type, plan.time
 /** 只观察触发时间，持久化和运行副作用由协调入口负责。 */
 export class ScheduleObserver {
   private lastTick?: number;
+  private lastMonotonic?: number;
   private wasPaused = false;
   private resumed = new Set<string>();
   apply(previous: TasksConfig, next: TasksConfig): void {
@@ -16,9 +17,14 @@ export class ScheduleObserver {
     const ids = new Set(next.plans.map(plan => plan.id));
     for (const id of this.resumed) if (!ids.has(id)) this.resumed.delete(id);
   }
-  observe(config: TasksConfig, cursors: Record<string, number>, pending: ReadonlySet<string>, now: number): DuePlan[] {
-    const gap = this.lastTick === undefined || now - this.lastTick > 2500 || now < this.lastTick || this.wasPaused;
-    this.lastTick = now; this.wasPaused = !!config.paused;
+  observe(config: TasksConfig, cursors: Record<string, number>, pending: ReadonlySet<string>, now: number, monotonic?: number): DuePlan[] {
+    const wallGap = this.lastTick === undefined ? 0 : now - this.lastTick;
+    const monoGap = monotonic !== undefined && this.lastMonotonic !== undefined ? monotonic - this.lastMonotonic : wallGap;
+    // 醒睡/休眠时墙上时钟跳变而单调时钟可能仍前进；普通事件循环卡顿则两者同步前进。
+    const slept = this.lastTick !== undefined && monotonic !== undefined && this.lastMonotonic !== undefined && wallGap > 2500 && monoGap < wallGap / 2;
+    const stall = this.lastTick !== undefined && monoGap > 2500 && !slept;
+    const gap = this.lastTick === undefined || wallGap > 2500 || wallGap < 0 || this.wasPaused || slept;
+    this.lastTick = now; this.lastMonotonic = monotonic; this.wasPaused = !!config.paused;
     if (config.paused) return [];
     const due: DuePlan[] = [];
     for (const plan of config.plans) {
@@ -27,7 +33,8 @@ export class ScheduleObserver {
       const at = occurrence(plan, now, 'previous');
       const watermark = Object.hasOwn(cursors, plan.id) ? cursors[plan.id] : undefined;
       if (at === undefined || at <= (watermark ?? -1) || pending.has(`${plan.id}:${at}`)) continue;
-      const missed = (gap || resumed || watermark === undefined) && now - at > 1000;
+      // 短暂事件循环卡顿允许迟一点执行；真正的休眠和重启仍按错过策略处理。
+      const missed = (gap || resumed || watermark === undefined) && now - at > (stall ? 30_000 : 1000);
       due.push({ plan, at, skip: missed && plan.missed !== 'once' });
     }
     return due;

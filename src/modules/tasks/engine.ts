@@ -41,6 +41,8 @@ export class TaskEngine {
   private storageError = '';
   private lifecycle = new AbortController();
   private abortRun?: Promise<string>;
+  private retryDelayMs = 1000;
+  private lastMinute = -1;
   private clock: Clock;
   private scheduler = new ScheduleObserver();
   private runner: FlowRunner;
@@ -58,7 +60,7 @@ export class TaskEngine {
     this.unsubscribe = this.options.config.onChange(() => { this.readConfig(); this.runner.pump(); this.emit(); });
     try {
       const data = await this.options.store.initialize(this.clock.wall());
-      this.cursors = Object.assign(Object.create(null), data.cursors); this.runs = data.runs; this.ready = true;
+      this.cursors = Object.assign(Object.create(null), data.cursors); this.runs = data.runs; this.ready = true; this.retryDelayMs = 1000;
       for (const warning of data.warnings) { this.options.logger.warn(warning); this.options.notify('运行数据恢复', warning); }
     } catch (error) { this.storageFailure(error); }
     this.emit();
@@ -73,15 +75,18 @@ export class TaskEngine {
   }
   tick(): void {
     if (!this.ready || this.disposed) return;
-    for (const due of this.scheduler.observe(this.cfg, this.cursors, this.pending, this.clock.wall())) {
+    const now = this.clock.wall();
+    for (const due of this.scheduler.observe(this.cfg, this.cursors, this.pending, now, this.clock.monotonic())) {
       const key = `${due.plan.id}:${due.at}`; this.pending.add(key);
       const record = this.snapshot(this.cfg, due.plan, due.at, due.plan.testMode !== false);
-      if (due.skip) finishRun(record, 'skipped', this.clock.wall(), '错过计划时间，按配置跳过');
+      if (due.skip) finishRun(record, 'skipped', now, '错过计划时间，按配置跳过');
       void this.enqueue(record, { planId: due.plan.id, at: due.at }).catch(error => {
         if (!this.disposed) this.options.logger.error('启动计划失败', error);
       }).finally(() => this.pending.delete(key));
     }
-    this.emit();
+    // 触发和运行进度由提交/执行边界自行通知；空闲时最多每分钟刷新一次，避免托盘菜单每秒重建。
+    const minute = Math.floor(now / 60_000);
+    if (minute !== this.lastMinute) { this.lastMinute = minute; this.emit(); }
   }
   private storageFailure(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
@@ -108,7 +113,7 @@ export class TaskEngine {
       for (;;) {
         try {
           const saved = await this.options.store.claim(record, occurrence);
-          this.runs = saved.runs; this.storageError = '';
+          this.runs = saved.runs; this.storageError = ''; this.retryDelayMs = 1000;
           if (occurrence) this.cursors[occurrence.planId] = Math.max(this.cursors[occurrence.planId] ?? -1, occurrence.at);
           if (saved.accepted && isActive(record.status) && !this.disposed) this.launch(record);
           this.emit(); return record;
@@ -116,7 +121,7 @@ export class TaskEngine {
           this.storageFailure(error);
           if (!occurrence || this.disposed) throw error;
           // 保留原触发快照重试提交，不能因写盘失败把已观察到的到期任务永久丢弃。
-          await this.clock.sleep(1000, this.lifecycle.signal);
+          await this.retrySleep(this.lifecycle.signal);
         }
       }
     });
@@ -133,12 +138,18 @@ export class TaskEngine {
     // 用户取消不能丢弃终态提交；退出仍可打断重试，由下次启动统一恢复为中断。
     const persistenceSignal = isActive(record.status) ? signal : this.lifecycle.signal;
     for (;;) {
-      try { this.runs = await this.options.store.save(record); this.storageError = ''; this.emit(); return; }
+      try { this.runs = await this.options.store.save(record); this.storageError = ''; this.retryDelayMs = 1000; this.emit(); return; }
       catch (error) {
         this.storageFailure(error); if (this.disposed || persistenceSignal.aborted) throw error;
-        await this.clock.sleep(1000, persistenceSignal);
+        await this.retrySleep(persistenceSignal);
       }
     }
+  }
+  /** 存储持续失败时指数退避，避免每秒刷日志和唤醒 Worker；恢复后立即回到正常节奏。 */
+  private retrySleep(signal: AbortSignal): Promise<void> {
+    const delay = this.retryDelayMs;
+    this.retryDelayMs = Math.min(5000, this.retryDelayMs * 2);
+    return this.clock.sleep(delay, signal);
   }
   private ensureReady(): void {
     if (!this.ready || this.disposed || this.storageError) throw new Error(this.storageError || '任务服务尚未就绪');
@@ -213,7 +224,13 @@ export class TaskEngine {
     this.disposed = true; if (this.timer) clearInterval(this.timer); this.timer = undefined;
     this.unsubscribe?.(); this.lifecycle.abort();
     for (const run of this.active.values()) run.controller.abort();
-    await Promise.allSettled([this.admission, this.abortRun, ...[...this.active.values()].map(run => run.done)]);
+    // 存储或命令宿主卡死时也要让应用退出；剩余会话由下次启动统一恢复为中断。
+    let deadline: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.allSettled([this.admission, this.abortRun, ...[...this.active.values()].map(run => run.done)]),
+      new Promise<void>(resolve => { deadline = setTimeout(resolve, 10_000); }),
+    ]);
+    if (deadline) clearTimeout(deadline);
     this.listeners.clear(); await this.options.store.close();
   }
 }

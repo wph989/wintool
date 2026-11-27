@@ -3,10 +3,10 @@ $script:cfg = $null; $script:state = $null; $script:configuration = $null
 $script:loading = $true; $script:dirty = $false; $script:pending = $false; $script:ownSave = $false
 $script:revision = 0; $script:configToken = ''; $script:editId = ''; $script:page = 0
 $script:steps = @(); $script:stepIndex = -1; $script:stepDirty = $false; $script:quitting = $false
-$script:drafts = @{}; $script:pageSelections = @{}; $script:draftId = ''; $script:inlineName = ''; $script:planCommandId = ''; $script:plansToken = ''; $script:stateToken = ''; $script:errorField = $null; $script:planTogglePending = $false; $script:rebaseBaseToken = ''
+$script:drafts = @{}; $script:pageSelections = @{}; $script:draftId = ''; $script:inlineName = ''; $script:planCommandId = ''; $script:plansToken = ''; $script:stateToken = ''; $script:stateTokenSource = $null; $script:errorField = $null; $script:planTogglePending = $false; $script:rebaseBaseToken = ''
 $script:pausePending=$false; $script:pauseChanged=$false; $script:pauseBaseToken=''
 $script:requests=@{}
-$script:runDetails=@{}; $script:detailRequests=@{}
+$script:runDetails=@{}; $script:detailRequests=@{}; $script:runDetailKey=''; $script:clipPending=$false
 # 关机/重启预设只在此处定义，入口高亮、细节折叠、预设按钮和自动命名共用同一份脚本。
 $script:presets=@{ QuickShutdown=@{name='关机';script='shutdown /s /t 60'}; QuickRestart=@{name='重启';script='shutdown /r /t 60'} }
 $script:presetScripts=[string[]]@($script:presets.Values | ForEach-Object { $_.script })
@@ -26,9 +26,10 @@ function Copy-DraftValue($value) {
     return $value
 }
 function New-Draft($values) {
-    # 原始输入独立于控件与后续配置对象，未完成的输入也必须可以恢复。
+    # 原始输入独立于控件；配置基底按引用共享，外部状态已保证其不可变。
     $copy=@{}
-    foreach ($key in $values.Keys) { $copy[$key]=Copy-Value $values[$key] }
+    foreach ($key in $values.Keys) { if ($key -ne 'cfg' -and $key -ne 'fields') { $copy[$key]=Copy-Value $values[$key] } }
+    $copy.cfg=$values.cfg
     $copy.fields=@{}
     foreach ($key in $values.fields.Keys) { $copy.fields[$key]=Copy-DraftValue $values.fields[$key] }
     $copy.saveState='editing'
@@ -61,7 +62,8 @@ function Rebase-Drafts($drafts,[string]$baseToken,$config,[string]$token,[int]$r
             $after=@($config.commands | Where-Object id -eq $draft.planCommandId) | ConvertTo-Json -Depth 80 -Compress
             if ($before -ne $after) { continue }
         }
-        $draft.cfg=Copy-Value $config; $draft.token=$token; $draft.revision=$revision
+        # 同一版本的配置对象不可变，草稿只保存引用，避免为每个草稿深拷贝整份配置。
+        $draft.cfg=$config; $draft.token=$token; $draft.revision=$revision
     }
 }
 function Accept-RunDetail($cache,[string]$requestedId,$detail) {

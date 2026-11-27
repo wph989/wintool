@@ -96,7 +96,17 @@ export class CommandSupervisor {
     const target = path.join(directory, `command-host-${hash}.exe`);
     // 版本使用不同文件名，升级不会覆盖仍被旧进程占用的二进制文件。
     if (!fs.existsSync(target)) fs.writeFileSync(target, content, { flag: 'wx' });
+    this.cleanupOldHosts(directory, path.basename(target));
     this.hostPath = target; return target;
+  }
+  private cleanupOldHosts(directory: string, current: string): void {
+    // 旧版本宿主不再需要；被杀毒软件占用而删除失败的，下次启动继续尝试。
+    try {
+      for (const name of fs.readdirSync(directory)) {
+        if (name === current || !/^command-host-[0-9a-f]+\.exe$/.test(name)) continue;
+        try { fs.rmSync(path.join(directory, name), { force: true }); } catch { /* 仍被旧进程占用 */ }
+      }
+    } catch { /* 清理失败不影响启动 */ }
   }
   execute: typeof execCommand = (command, timeoutSec, log, signal, options) => {
     const combined = signal ? AbortSignal.any([signal, this.lifecycle.signal]) : this.lifecycle.signal;

@@ -34,6 +34,8 @@ export function validateTasks(value: unknown): void {
   for (const command of cfg.commands) {
     if (!['cmd', 'powershell'].includes(command.shell)) fail('执行环境须为 CMD 或 PowerShell');
     if (typeof command.script !== 'string' || !command.script.trim()) fail(`「${command.name}」的命令内容不能为空`);
+    // 与输出预算一致，避免单条命令长期占用过多内存或被误当作数据文件。
+    if (command.script.length > 1024 * 1024) fail(`「${command.name}」的命令内容过长（最多 1 MiB）`);
     if (command.cwd !== undefined && typeof command.cwd !== 'string') fail('工作目录须为文本');
     boolean(command.skipOnTest, '演练时跳过');
     if (command.successExitCodes !== undefined && (!Array.isArray(command.successExitCodes) || !command.successExitCodes.length || command.successExitCodes.length > 256 || command.successExitCodes.some(code => !Number.isInteger(code) || code < 0 || code > 2147483647))) fail('成功退出码须为非空整数数组，最多 256 项');
